@@ -25,7 +25,7 @@ export function buildDeterministicInningsSummary(
     (a, b) => b.runs - a.runs || a.ballsFaced - b.ballsFaced
   )[0];
   const h1 = topBatter
-    ? `Top scorer: ${topBatter.name} scored ${topBatter.runs} runs off ${topBatter.ballsFaced} balls (${topBatter.fours} fours, ${topBatter.sixes} sixes, SR ${topBatter.strikeRate.toFixed(1)}).`
+    ? `Top scorer: ${topBatter.name} scored ${topBatter.runs} run${topBatter.runs === 1 ? '' : 's'} off ${topBatter.ballsFaced} ball${topBatter.ballsFaced === 1 ? '' : 's'} (${topBatter.fours} four${topBatter.fours === 1 ? '' : 's'}, ${topBatter.sixes} six${topBatter.sixes === 1 ? '' : 'es'}, SR ${topBatter.strikeRate.toFixed(1)}).`
     : `Batting unit combined for ${card.score.runs} runs across ${card.score.overs} overs.`;
 
   const bestBowler = [...card.bowlers].sort(
@@ -43,8 +43,8 @@ export function buildDeterministicInningsSummary(
       a.over - b.over
   )[0];
   const h3 = turningOver
-    ? `Turning-point over: Over ${turningOver.over} produced ${turningOver.runs} runs and ${turningOver.wickets} wicket${turningOver.wickets === 1 ? '' : 's'}.`
-    : `Total boundaries hit: ${card.fours} fours and ${card.sixes} sixes.`;
+    ? `Turning-point over: Over ${turningOver.over} produced ${turningOver.runs} run${turningOver.runs === 1 ? '' : 's'} and ${turningOver.wickets} wicket${turningOver.wickets === 1 ? '' : 's'}.`
+    : `Total boundaries hit: ${card.fours} four${card.fours === 1 ? '' : 's'} and ${card.sixes} six${card.sixes === 1 ? '' : 'es'}.`;
 
   return { summary, highlights: [h1, h2, h3] };
 }
