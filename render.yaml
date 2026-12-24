@@ -32,7 +32,7 @@ services:
       - key: AI_COMMENTARY_TIMEOUT_MS
         value: "12000"
       - key: AI_GROQ_MODELS
-        value: qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b
+        value: qwen/qwen3.8-27b,allam-2-7b,openai/gpt-oss-120b,openai/gpt-oss-20b
       - key: AI_GROQ_RPM
         value: "25"
       - key: AI_GROQ_TIMEOUT_MS

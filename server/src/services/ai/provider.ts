@@ -191,7 +191,7 @@ export class GroqAiProvider implements AiProvider {
           { role: 'system', content: req.systemInstruction },
           { role: 'user', content: req.prompt },
         ],
-        max_tokens: isGptOss ? Math.max(180, req.maxOutputTokens) : Math.max(96, req.maxOutputTokens),
+        max_tokens: isGptOss ? Math.max(320, req.maxOutputTokens) : Math.max(110, req.maxOutputTokens),
         temperature: req.temperature ?? 0.35,
       };
       if (isGptOss) {

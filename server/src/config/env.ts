@@ -31,7 +31,7 @@ const envSchema = z.object({
   DEMO_FAN_NAME: z.string().default('Demo Fan'),
   AI_COMMENTARY_PROVIDER: z.enum(['gemini', 'groq', 'mock', 'disabled']).default('gemini'),
   AI_COMMENTARY_MODELS: z.string().default('gemma-4-26b-a4b-it,gemma-4-31b-it'),
-  AI_GROQ_MODELS: z.string().default('qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b'),
+  AI_GROQ_MODELS: z.string().default('qwen/qwen3.8-27b,allam-2-7b,openai/gpt-oss-120b,openai/gpt-oss-20b'),
   AI_MODERATION_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
   AI_MODERATION_MODEL: z.string().default('gemini-3.1-flash-lite'),
   AI_ASK_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
@@ -105,6 +105,6 @@ export function loadEnv(overrides?: Partial<Record<string, string | undefined>>)
     resolvedDbDriver,
     resolvedJwtSecret,
     commentaryModelList: commentaryModelList.length > 0 ? commentaryModelList : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
-    groqModelList: groqModelList.length > 0 ? groqModelList : ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    groqModelList: groqModelList.length > 0 ? groqModelList : ['qwen/qwen3.8-27b', 'allam-2-7b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
   };
 }

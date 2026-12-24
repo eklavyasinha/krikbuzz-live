@@ -235,7 +235,7 @@ export class QuotaAwareAiQueue {
       return 'rate_limit';
     }
 
-    if (/502|503|504|unavailable|deadline_exceeded|timeout/i.test(message)) {
+    if (/502|503|504|unavailable|deadline_exceeded|timeout|empty response|failed factual validation/i.test(message)) {
       const nextStreak = this.getEffectiveStreak(pool, model, now) + 1;
       pool.transientStreak.set(model, nextStreak);
       pool.lastFailureAt.set(model, now);
