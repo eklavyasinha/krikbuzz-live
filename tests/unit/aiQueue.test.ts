@@ -287,7 +287,7 @@ describe('AI Commentary & Quota Queue', () => {
     let groqCalls = 0;
     const groqMock = new MockAiProvider(async (req) => {
       groqCalls += 1;
-      if (groqCalls === 1 && req.model === 'llama-3.1-8b-instant') {
+      if (groqCalls === 1 && req.model === 'qwen/qwen3.8-27b') {
         return 'Crushed past point for four, Mariners keep the scoreboard racing!';
       }
       throw new Error('429 Groq quota reached');
@@ -296,7 +296,7 @@ describe('AI Commentary & Quota Queue', () => {
     const service = new CommentaryService(geminiMock, ballRepo, null, {
       providers: [
         { provider: geminiMock, models: ['gemma-4-26b-a4b-it'], maxRpm: 600, timeoutMs: 1000 },
-        { provider: groqMock, models: ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile'], maxRpm: 600, timeoutMs: 1000 },
+        { provider: groqMock, models: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b'], maxRpm: 600, timeoutMs: 1000 },
       ],
       concurrency: 1,
       retryBackoffMs: 20,
@@ -340,7 +340,7 @@ describe('AI Commentary & Quota Queue', () => {
     const { balls } = await ballRepo.getBallsSince('demo', 0);
     expect(balls[0]?.commentarySource).toBe('ai');
     expect(balls[0]?.commentaryProvider).toBe('groq');
-    expect(balls[0]?.commentaryModel).toBe('llama-3.1-8b-instant');
+    expect(balls[0]?.commentaryModel).toBe('qwen/qwen3.8-27b');
     expect(service.queue.stats.perProviderSuccess['groq']).toBe(1);
 
     // Ball 2 fails both Gemini & Groq -> falls back honestly to deterministic template

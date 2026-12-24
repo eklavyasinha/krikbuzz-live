@@ -224,6 +224,11 @@ export class QuotaAwareAiQueue {
     const message = err instanceof Error ? err.message : String(err);
     const now = Date.now();
 
+    if (/404|model_not_found|does not exist/i.test(message)) {
+      pool.modelCooldownUntil.set(model, now + 3_600_000);
+      return 'other';
+    }
+
     if (/429|quota|rate.?limit|resource_exhausted/i.test(message)) {
       this.stats.rateLimitedCount += 1;
       pool.modelCooldownUntil.set(model, now + 60_000);

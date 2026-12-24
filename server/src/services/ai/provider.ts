@@ -184,21 +184,28 @@ export class GroqAiProvider implements AiProvider {
   async generateText(req: AiGenerationRequest): Promise<AiGenerationResult> {
     const started = Date.now();
     try {
+      const isGptOss = req.model.startsWith('openai/gpt-oss-');
+      const payload: Record<string, unknown> = {
+        model: req.model,
+        messages: [
+          { role: 'system', content: req.systemInstruction },
+          { role: 'user', content: req.prompt },
+        ],
+        max_tokens: isGptOss ? Math.max(180, req.maxOutputTokens) : Math.max(96, req.maxOutputTokens),
+        temperature: req.temperature ?? 0.35,
+      };
+      if (isGptOss) {
+        payload.reasoning_effort = 'low';
+        payload.include_reasoning = false;
+      }
+
       const res = await fetch(this.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({
-          model: req.model,
-          messages: [
-            { role: 'system', content: req.systemInstruction },
-            { role: 'user', content: req.prompt },
-          ],
-          max_tokens: Math.max(64, req.maxOutputTokens),
-          temperature: req.temperature ?? 0.35,
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(req.timeoutMs),
       });
 

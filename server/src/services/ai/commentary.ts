@@ -65,11 +65,11 @@ export function buildCommentaryPrompt(ball: BallEvent): string {
     : ball.extras.type
       ? `${ball.extras.type}+${ball.totalRuns}r`
       : `${ball.runsOffBat}r`;
-  return `Inn${ball.innings} ${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'} | ${ball.batter} vs ${ball.bowler} | ${event} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs})`;
+  return `Inn${ball.innings} ${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'} | Bat: ${ball.batter} | Bowl: ${ball.bowler} | ${event} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs})`;
 }
 
 const COMMENTARY_SYSTEM_INSTRUCTION =
-  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Use ONLY facts/numbers given.';
+  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Never mix up Bat vs Bowl; use ONLY facts/numbers given.';
 
 export interface CommentaryProviderEntry {
   provider: AiProvider;
