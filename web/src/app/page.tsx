@@ -6,6 +6,7 @@ import { AdminControls } from '../components/AdminControls';
 import { AskPanel } from '../components/AskPanel';
 import { BallFeed } from '../components/BallFeed';
 import { ChatPanel } from '../components/ChatPanel';
+import { InningsRecapCard } from '../components/InningsRecapCard';
 import { Leaderboard } from '../components/Leaderboard';
 import { MatchCharts } from '../components/MatchCharts';
 import { PredictionsPanel } from '../components/PredictionsPanel';
@@ -72,6 +73,7 @@ export default function HomePage() {
     scorecard,
     openWindow,
     balls,
+    inningsSummaries,
     leaderboard,
     chatMessages,
     lastPredictionResult,
@@ -277,6 +279,11 @@ export default function HomePage() {
                   {desktopTab === 'live' &&
                   (mobileTab === 'live' || mobileTab === 'predict' || mobileTab === 'chat') ? (
                     <>
+                      {inningsSummaries.length > 0 && (
+                        <InningsRecapCard
+                          summary={inningsSummaries[inningsSummaries.length - 1]!}
+                        />
+                      )}
                       {scorecard && scorecard.innings.length > 0 && (
                         <MatchCharts
                           innings={scorecard.innings}
@@ -289,7 +296,7 @@ export default function HomePage() {
                   ) : null}
 
                   {desktopTab === 'scorecard' || mobileTab === 'scorecard' ? (
-                    <Scorecard scorecard={scorecard} />
+                    <Scorecard scorecard={scorecard} inningsSummaries={inningsSummaries} />
                   ) : null}
 
                   {desktopTab === 'ask' || mobileTab === 'ask' ? (

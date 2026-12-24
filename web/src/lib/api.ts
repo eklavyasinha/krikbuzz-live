@@ -2,6 +2,7 @@ import type {
   AuthUser,
   BallEvent,
   ChatMessageRecord,
+  InningsSummaryRecord,
   LeaderboardEntry,
   MatchScorecardFacts,
   MatchSummary,
@@ -100,6 +101,7 @@ export const api = {
       match: MatchSummary;
       scorecard: MatchScorecardFacts;
       openWindow: OpenPredictionWindow | null;
+      inningsSummaries?: InningsSummaryRecord[];
     }>(`/api/matches/${encodeURIComponent(matchId)}/scorecard`),
 
   getBalls: (matchId: string, since: number) =>

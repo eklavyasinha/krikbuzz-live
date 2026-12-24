@@ -28,7 +28,7 @@ Real-time T20 cricket match centre with sub-second WebSocket fan-out, reconnect 
 | `GET /api/auth/me` *(extension)* | `200 { user }` | Bearer JWT |
 | `GET /api/matches` | `200 { matches }` (`demo` always live) | Public |
 | `GET /api/matches/:id/balls?since=<seq>` | `200 { balls, lastSeq, hasMore }` (cap 500) | Public |
-| `GET /api/matches/:id/scorecard` *(extension)* | `200 { match, scorecard, openWindow }` | Public |
+| `GET /api/matches/:id/scorecard` *(extension)* | `200 { match, scorecard, openWindow, inningsSummaries }` | Public |
 | `POST /api/matches/:id/simulate` | `{ action?: 'step'\|'start'\|'pause'\|'resume' }` | Admin Bearer JWT |
 | `POST /api/matches/:id/predictions` | `201 { prediction }` (next over before first ball) | Bearer JWT |
 | `GET /api/matches/:id/predictions/me` *(extension)* | `200 { predictions }` (active cycle) | Bearer JWT |
@@ -36,7 +36,7 @@ Real-time T20 cricket match centre with sub-second WebSocket fan-out, reconnect 
 | `POST /api/matches/:id/chat` | `201 { message }` / `422` abusive / `429` (>5/10s) | Bearer JWT |
 | `GET /api/matches/:id/chat?limit=&before=` *(extension)* | `200 { messages }` | Public |
 | `POST /api/matches/:id/ask` | `200 { answer }` (grounded or honest refusal; 10/min) | Bearer JWT |
-| `WS /ws?matchId=<id>&since=<seq>` | Live `ball`, `commentary`, `chat`, `prediction_result`, `leaderboard`, `system` events + replay catch-up | Public |
+| `WS /ws?matchId=<id>&since=<seq>` | Live `ball`, `commentary`, `chat`, `prediction_result`, `leaderboard`, `innings_summary` (G2), `system` events + replay catch-up | Public |
 
 ---
 

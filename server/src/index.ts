@@ -8,11 +8,13 @@ import { ChatRepository } from './repositories/chatRepo.js';
 import { SimulatorLockRepository } from './repositories/lockRepo.js';
 import { MatchRepository } from './repositories/matchRepo.js';
 import { PredictionRepository } from './repositories/predictionRepo.js';
+import { SummaryRepository } from './repositories/summaryRepo.js';
 import { UserRepository } from './repositories/userRepo.js';
 import { AskMatchService } from './services/ai/ask.js';
 import { CommentaryService } from './services/ai/commentary.js';
+import { InningsSummaryService } from './services/ai/inningsSummary.js';
 import { ChatModerationService } from './services/ai/moderation.js';
-import { buildCommentaryProviderEntries, createAiProvider } from './services/ai/provider.js';
+import { buildCommentaryProviderEntries, createAiProvider, GroqAiProvider } from './services/ai/provider.js';
 import { PredictionService } from './services/predictionService.js';
 import { RetentionService } from './services/retention.js';
 import { MatchSimulatorRunner } from './simulator/runner.js';
@@ -49,6 +51,7 @@ export async function startServer(
   const lockRepo = new SimulatorLockRepository(db);
   const predictionRepo = new PredictionRepository(db);
   const chatRepo = new ChatRepository(db);
+  const summaryRepo = new SummaryRepository(db);
 
   await matchRepo.ensureDemoMatchSeeded();
 
@@ -92,6 +95,25 @@ export async function startServer(
   const askService = new AskMatchService(askProvider, env.AI_ASK_MODEL, 4500);
   const retentionService = new RetentionService(db);
 
+  const summaryTargets = [];
+  if (askProvider) {
+    summaryTargets.push({ provider: askProvider, model: env.AI_ASK_MODEL, timeoutMs: 4500 });
+  }
+  if (env.AI_ASK_PROVIDER !== 'mock' && env.AI_ASK_PROVIDER !== 'disabled' && env.GROQ_API_KEY) {
+    summaryTargets.push({
+      provider: new GroqAiProvider(env.GROQ_API_KEY),
+      model: env.groqModelList[0] ?? 'qwen/qwen3.8-27b',
+      timeoutMs: env.AI_GROQ_TIMEOUT_MS,
+    });
+  }
+  const inningsSummaryService = new InningsSummaryService(
+    summaryTargets,
+    summaryRepo,
+    ballRepo,
+    matchRepo,
+    wsHub
+  );
+
   let simulatorRef: MatchSimulatorRunner | null = null;
   const commentaryService = new CommentaryService(
     commentaryProviders[0]?.provider ?? null,
@@ -117,6 +139,11 @@ export async function startServer(
           innings: info.innings,
           lastStartedOver: info.lastStartedOver,
         });
+        void inningsSummaryService
+          .generateAndPublish(info.matchId, info.cycle, info.innings)
+          .catch((err) => {
+            log.warn('Async innings summary generation failed', { err });
+          });
         if (info.innings === 2) {
           void retentionService.pruneOldHistory(info.matchId).catch((err) => {
             log.warn('Post-cycle retention cleanup failed', { err });
@@ -125,6 +152,15 @@ export async function startServer(
       },
       onRecover: async (matchId) => {
         await predictionService.reconcilePendingSettlements(matchId);
+        const currentMatch = await matchRepo.findById(matchId);
+        if (currentMatch && (currentMatch.status === 'innings_break' || currentMatch.status === 'completed')) {
+          const targetInnings: 1 | 2 = currentMatch.status === 'completed' ? 2 : 1;
+          void inningsSummaryService
+            .generateAndPublish(matchId, currentMatch.cycle, targetInnings)
+            .catch((err) => {
+              log.warn('Recovery innings summary generation failed', { err });
+            });
+        }
       },
     },
   });
@@ -144,6 +180,7 @@ export async function startServer(
     ballRepo,
     predictionRepo,
     chatRepo,
+    summaryRepo,
     wsHub,
     simulator,
     moderationService,

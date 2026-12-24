@@ -1,13 +1,16 @@
 'use client';
 
 import React, { memo } from 'react';
-import type { MatchScorecardFacts } from '../lib/types';
+import type { InningsSummaryRecord, MatchScorecardFacts } from '../lib/types';
+import { InningsRecapCard } from './InningsRecapCard';
 import { MatchCharts } from './MatchCharts';
 
 export const Scorecard = memo(function Scorecard({
   scorecard,
+  inningsSummaries = [],
 }: {
   scorecard: MatchScorecardFacts | null;
+  inningsSummaries?: InningsSummaryRecord[];
 }) {
   if (!scorecard || scorecard.innings.length === 0) {
     return (
@@ -38,9 +41,14 @@ export const Scorecard = memo(function Scorecard({
           teamAName={scorecard.winProbability?.teamAName}
         />
 
-        {[...scorecard.innings].reverse().map((inn) => (
-          <div key={inn.innings} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div
+        {[...scorecard.innings].reverse().map((inn) => {
+          const recap = inningsSummaries.find(
+            (s) => s.cycle === scorecard.cycle && s.innings === inn.innings
+          );
+          return (
+            <div key={inn.innings} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {recap && <InningsRecapCard summary={recap} />}
+              <div
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
@@ -138,8 +146,9 @@ export const Scorecard = memo(function Scorecard({
                 </tbody>
               </table>
             </div>
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

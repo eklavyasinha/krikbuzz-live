@@ -5,6 +5,7 @@ import { api, getWsBaseUrl } from '../lib/api';
 import type {
   BallEvent,
   ChatMessageRecord,
+  InningsSummaryRecord,
   LeaderboardEntry,
   MatchScorecardFacts,
   MatchSummary,
@@ -29,6 +30,7 @@ interface UseMatchSocketResult {
   scorecard: MatchScorecardFacts | null;
   openWindow: OpenPredictionWindow | null;
   balls: BallEvent[];
+  inningsSummaries: InningsSummaryRecord[];
   leaderboard: LeaderboardEntry[];
   chatMessages: ChatMessageRecord[];
   lastPredictionResult: PredictionResultNotice | null;
@@ -65,6 +67,7 @@ export function useMatchSocket(
   const [scorecard, setScorecard] = useState<MatchScorecardFacts | null>(null);
   const [openWindow, setOpenWindow] = useState<OpenPredictionWindow | null>(null);
   const [balls, setBalls] = useState<BallEvent[]>([]);
+  const [inningsSummaries, setInningsSummaries] = useState<InningsSummaryRecord[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessageRecord[]>([]);
   const [lastPredictionResult, setLastPredictionResult] = useState<PredictionResultNotice | null>(
@@ -83,6 +86,9 @@ export function useMatchSocket(
       setMatch(data.match);
       setScorecard(data.scorecard);
       setOpenWindow(data.openWindow);
+      if (Array.isArray(data.inningsSummaries)) {
+        setInningsSummaries(data.inningsSummaries);
+      }
     } catch {
       // Non-fatal background scorecard sync
     }
@@ -228,8 +234,27 @@ export function useMatchSocket(
             actualRuns: Number(payload.actualRuns),
             bucket: payload.bucket as '0-5' | '6-10' | '11+',
           });
+        } else if (type === 'innings_summary') {
+          const summaryItem: InningsSummaryRecord = {
+            matchId: String(payload.matchId ?? matchId),
+            cycle: Number(payload.cycle),
+            innings: Number(payload.innings) as 1 | 2,
+            summary: String(payload.summary ?? ''),
+            highlights: payload.highlights as [string, string, string],
+            source: (payload.source as 'ai' | 'fallback') ?? 'fallback',
+          };
+          if (summaryItem.summary && Array.isArray(summaryItem.highlights)) {
+            setInningsSummaries((prev) => {
+              const sameCycle = prev.filter((s) => s.cycle === summaryItem.cycle);
+              const withoutSameInnings = sameCycle.filter((s) => s.innings !== summaryItem.innings);
+              return [...withoutSameInnings, summaryItem].sort((a, b) => a.innings - b.innings);
+            });
+          }
         } else if (type === 'system') {
           const event = payload.event;
+          if (event === 'cycle_start') {
+            setInningsSummaries([]);
+          }
           if (event === 'cycle_start' || event === 'innings_end' || event === 'match_end') {
             if (announcementsRef.current && typeof payload.message === 'string') {
               setLiveAnnouncement(payload.message);
@@ -283,6 +308,7 @@ export function useMatchSocket(
         setMatch(scData.match);
         setScorecard(scData.scorecard);
         setOpenWindow(scData.openWindow);
+        setInningsSummaries(scData.inningsSummaries ?? []);
         setLeaderboard(lbData.leaderboard);
         setChatMessages(chatData.messages);
 
@@ -330,6 +356,7 @@ export function useMatchSocket(
     scorecard,
     openWindow,
     balls,
+    inningsSummaries,
     leaderboard,
     chatMessages,
     lastPredictionResult,
