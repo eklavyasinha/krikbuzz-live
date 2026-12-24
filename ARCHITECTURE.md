@@ -60,7 +60,7 @@ Implemented in `server/db/migrations/001_init.sql`, `002_core_features.sql`, and
 - `users(id, email UNIQUE, password_hash, name, role, created_at)`
 - `predictions(id, user_id, match_id, cycle, innings, over, bucket, status, points, actual_runs, created_at, scored_at)` with `UNIQUE (user_id, match_id, cycle, innings, over)` so duplicate submissions fail atomically with HTTP `409`.
 - `chat_messages(id, match_id, user_id, text, moderation_source, created_at)` indexed on `(match_id, created_at DESC, id DESC)` for deterministic cursor pagination.
-- `innings_summaries(id, match_id, cycle, innings, highlights, summary_source, created_at)` reserved for G2 (not yet activated until M1–M7 pass live).
+- `innings_summaries(id, match_id, cycle, innings, summary, highlights, source, created_at)` (G2: idempotent per-innings recap with 3 grounded highlights)
 
 Sequence allocation happens inside `BallRepository.appendBallAtomic` via `SELECT last_seq FROM matches WHERE id = $1 FOR UPDATE`, inserting `seq = last_seq + 1`, and updating `matches` in the same transaction before any WebSocket broadcast occurs.
 
@@ -113,6 +113,7 @@ Implemented in `server/src/services/ai/*`:
   - Post-optimization 200-ball Gemini-only (`docs/ai-gate-report-200.json`, 22:26–22:36 IST): `20/200` AI (**10.0%**), `180/200` fallback (**90.0%**), `1,872 ms` avg AI latency, `62.6` avg input tokens/call (`gemma-4-26b-a4b-it`: `20` ok / `108` fail; `gemma-4-31b-it`: `0` ok / `70` fail under peak evening `503`/`504` demand).
   - Dual-provider 200-ball Gemini + Groq benchmark (`docs/ai-gate-report-groq-200.json`, 23:43–23:53 IST): `199/200` AI (**99.5%**), `1/200` fallback (**0.5%**), `439 ms` avg AI latency (`0` stale drops, `1` rate limit); `perProviderSuccess`: `groq = 175` (`qwen/qwen3.8-27b: 62`, `openai/gpt-oss-120b: 60`, `allam-2-7b: 44`, `openai/gpt-oss-20b: 9`), `gemini = 24` (`gemma-4-26b-a4b-it: 24`, `gemma-4-31b-it: 0`). *Free-tier quota note:* Groq free tier enforces `100` RPD + `8,000 TPM` per model (~`400` combined RPD across those 4 models), so sustained 24/7 traffic still relies on Gemma recovery + deterministic template fallback once Groq's daily cap is hit.
 - Chat moderation and Ask phrasing use `gemini-3.1-flash-lite` (15 RPM / 250K TPM / 500 RPD free-tier quota; observed `878 ms` sample latency vs `4,445 ms` on `gemini-3.5-flash-lite`); Ask computes ground-truth stats directly from stored Postgres balls and rejects any LLM rephrasing that introduces ungrounded numbers or swaps squad player names.
+- **P4 G2 — AI Innings Summary (`inningsSummary.ts`, `summaryRepo.ts`):** When innings 1 or 2 finishes (or on innings-break boot recovery), deterministic facts compute exact Top Scorer, Best Bowler (wickets, then fewer runs, then economy), and Turning-Point Over (`runs + 12 * wickets`), optionally phrased into JSON `{ summary, highlights[3] }` by `gemini-3.1-flash-lite` / Groq failover and strictly validated with `verifyPhrasedAnswerAgainstSummary`. Persisted idempotently via `ON CONFLICT (match_id, cycle, innings) DO NOTHING`, broadcast as `innings_summary`, and hydrated on `/api/matches/:id/scorecard`. Fallback uses exact deterministic copy with `source: 'fallback'`.
 
 ---
 

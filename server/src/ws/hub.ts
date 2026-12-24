@@ -59,6 +59,7 @@ export type WsOutboundEvent =
       innings: 1 | 2;
       summary: string;
       highlights: [string, string, string];
+      source?: 'ai' | 'fallback';
     }
   | {
       type: 'system';

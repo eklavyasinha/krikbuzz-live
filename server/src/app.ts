@@ -12,6 +12,7 @@ import type { BallRepository } from './repositories/ballRepo.js';
 import type { ChatRepository } from './repositories/chatRepo.js';
 import type { MatchRepository } from './repositories/matchRepo.js';
 import type { PredictionRepository } from './repositories/predictionRepo.js';
+import type { SummaryRepository } from './repositories/summaryRepo.js';
 import type { UserRepository } from './repositories/userRepo.js';
 import { createAskRouter } from './routes/ask.js';
 import { createAuthRouter } from './routes/auth.js';
@@ -37,6 +38,7 @@ export interface AppDependencies {
   ballRepo: BallRepository;
   predictionRepo: PredictionRepository;
   chatRepo: ChatRepository;
+  summaryRepo?: SummaryRepository;
   wsHub: MatchWsHub;
   simulator: MatchSimulatorRunner;
   moderationService: ChatModerationService;
@@ -135,7 +137,7 @@ export function createApp(deps: AppDependencies): Express {
     })
   );
 
-  app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo));
+  app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo, deps.summaryRepo));
 
   app.use(
     '/api',

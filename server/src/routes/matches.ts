@@ -3,11 +3,13 @@ import { AppError } from '../middleware/errorHandler.js';
 import type { BallRepository } from '../repositories/ballRepo.js';
 import type { MatchRepository } from '../repositories/matchRepo.js';
 import { resolveOpenWindowFromState } from '../repositories/predictionRepo.js';
+import type { SummaryRepository } from '../repositories/summaryRepo.js';
 import { computeMatchScorecardFacts } from '../services/matchStats.js';
 
 export function createMatchesRouter(
   matchRepo: MatchRepository,
-  ballRepo: BallRepository
+  ballRepo: BallRepository,
+  summaryRepo?: SummaryRepository
 ): Router {
   const router = Router();
 
@@ -63,6 +65,9 @@ export function createMatchesRouter(
 
       const cycleBalls = await ballRepo.getBallsForCycle(matchId, match.cycle, match.lastSeq);
       const scorecard = computeMatchScorecardFacts(match, cycleBalls);
+      const inningsSummaries = summaryRepo
+        ? await summaryRepo.findByCycle(matchId, match.cycle)
+        : [];
       const currentOver = Math.floor(match.score.legalBalls / 6) + 1;
       const currentOverHasStarted = cycleBalls.some(
         (b) => b.innings === match.currentInnings && b.over === currentOver
@@ -79,6 +84,7 @@ export function createMatchesRouter(
         match,
         scorecard,
         openWindow,
+        inningsSummaries,
       });
     } catch (err) {
       next(err);

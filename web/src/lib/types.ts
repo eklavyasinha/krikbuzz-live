@@ -176,3 +176,14 @@ export interface ChatMessageRecord {
   createdAt: string;
   optimistic?: boolean;
 }
+
+export interface InningsSummaryRecord {
+  id?: string;
+  matchId: string;
+  cycle: number;
+  innings: 1 | 2;
+  summary: string;
+  highlights: [string, string, string];
+  source: 'ai' | 'fallback';
+  createdAt?: string;
+}

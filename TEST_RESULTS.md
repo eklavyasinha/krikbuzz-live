@@ -22,17 +22,17 @@ Status key: **PASS** (executed and passed) · **FAIL** (executed and failed) · 
 
 ---
 
-## Executed Verification Suites (Latest Run on `feat/broadcast-ui-groq-chain` Branch)
+## Executed Verification Suites (Latest Run on `feat/p4-innings-summary` Branch)
 
 - **Command:** `npm run typecheck && npm run build && npm run build:web`
   - **PASS** (`0` TS errors, Next.js 15.5.31 static export `6/6` pages, `/` First Load JS `123 kB`, `web/src/app/fonts/*` self-hosted)
 - **Command:** `npm test` (`vitest run`)
-  - **PASS:** `11/11` test files, `42/42` tests passed in `4.36s` (including Gemini `503` -> Groq `llama-3.1-8b-instant` failover + `GROQ_API_KEY` absent graceful degradation in `tests/unit/aiQueue.test.ts`, migration `003_commentary_provider.sql`, plus `currentPartnership` / `lastWicket` / `computeWinProbability` bounds in `tests/unit/predictionAndStats.test.ts`)
-- **Clean Local Docker Verification (`docker build --no-cache`):**
-  - **PASS:** Re-verified clean `--no-cache` build on `feat/broadcast-ui-groq-chain` (`krikbuzz-live:broadcast-final`, `21/21` steps, `61.3s`, zero network font downloads).
-- **Broadcast Lower-Third Redesign Visual & Interactive Browser E2E (`http://127.0.0.1:4098`):**
-  - **Desktop `1440×900` PASS:** `0` console errors, `0px` horizontal overflow; verified `/login` split showcase (`fan@krikbuzz.demo`), live broadcast Hero diagonal team split, Win Probability estimate bar, Partnership/Last-Wicket & Crease SR/Econ mini-bars, Last-10-Overs Momentum + Manhattan & Worm charts, Broadcast Timeline, Over Challenge lock & `+3 pts` auto-settlement -> `#1` Leaderboard update, clean Fan Chat (`201`) + abused Fan Chat moderation (`422` `[FILTERED]` notice).
-  - **Mobile `390×844` PASS:** `0` console errors, `0px` horizontal overflow (`390px` viewport), two-row Hero team matchup with zero truncation/overlap, all 12 `Recent 12 Balls` chips visible in a single unclipped row, opaque sticky `.mini-scorebar` pinned cleanly at `y = 54px` under `.topbar`, all 5 bottom navigation tabs (`Live`, `Scorecard`, `Predict`, `Chat`, `Ask`), and verified compact header fitting `Sign Up` comfortably at `x <= 380px`.
+  - **PASS:** `12/12` test files, `44/44` tests passed in `4.84s` (including new `tests/integration/inningsSummary.test.ts` verifying 3 deterministic highlights, AI JSON rejection on wrong highlight count / hallucinated stats, non-blocking `innings_summaries` DB persistence on Innings 1 completion, `innings_summary` WS broadcast, and `/scorecard` hydration)
+- **Post-Merge Live Verification of PR #3 on `https://krikbuzz-live-0dki.onrender.com` (`7689651`):**
+  - **`gate:live` PASS:** Initial `[2671, 2672]` -> disconnect -> `[2673, 2674, 2675]` with `0` gaps/duplicates.
+  - **`gate:ws50` PASS:** `50/50` clients, `3` seqs, `0` dupes/`outOfOrder`, `fanoutSpreadMs`: min `2ms`, p50 `4ms`, p95 `6ms`, max `6ms`; `createdToReceiveMs`: min `393ms`, p50 `403ms`, p95 `513ms`, max `513ms`.
+  - **Live Commentary Provider Telemetry on `0dki`:** Balls `#2661..#2666` returned real `commentarySource: 'ai'` via Groq failover (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `allam-2-7b`) + Gemini Gemma (`AI · Groq`, `AI · Gemma` badges).
+  - **Live Browser E2E (`1440×900` & `390×844`) PASS:** Verified live advancing score (`90/2` -> `142/3`), fresh `/signup`, Over Challenge (`+3 pts`), clean Fan Chat (`201`) & real Gemini `3.1-flash-lite` abuse block (`422` `[FILTERED] · personal insult`), grounded Ask (`200`), 5 mobile tabs, `0` console errors, `0px` horizontal overflow.
 - **Groq Failover Live Benchmark (200 balls):**
   - **PASS (`99.5%` AI coverage):** [`docs/ai-gate-report-groq-200.json`](docs/ai-gate-report-groq-200.json) measured `199/200` AI (`groq: 175`, `gemini: 24`), `1/200` fallback (`0.5%`), `439 ms` avg latency across `10m 02s`. Supabase migration `003_commentary_provider.sql` applied cleanly (`npm run db:init`).
 - **CodeRabbit PR #3 Review Findings:**

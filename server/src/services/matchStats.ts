@@ -102,7 +102,7 @@ export interface MatchScorecardFacts {
   innings: InningsScorecard[];
 }
 
-function buildInningsScorecard(
+export function buildInningsScorecard(
   inningsNum: 1 | 2,
   balls: BallEvent[],
   teams: MatchSummary['teams']
