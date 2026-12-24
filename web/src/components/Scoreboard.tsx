@@ -60,6 +60,23 @@ export const Scoreboard = memo(function Scoreboard({
 
   const activeInnings = scorecard?.innings.find((i) => i.innings === match.currentInnings);
   const inn1Summary = scorecard?.innings.find((i) => i.innings === 1);
+  const inn2Summary = scorecard?.innings.find((i) => i.innings === 2);
+
+  const teamRoleLabel = (teamName: string, isCurrentlyBatting: boolean): string => {
+    if (isCurrentlyBatting && match.status === 'live') {
+      return teamName === match.teams[0].name ? '● BATTING' : 'BATTING ●';
+    }
+    if (inn1Summary?.battingTeam === teamName) {
+      return `${inn1Summary.score.runs}/${inn1Summary.score.wickets} (${inn1Summary.score.overs})`;
+    }
+    if (inn2Summary?.battingTeam === teamName) {
+      return `${inn2Summary.score.runs}/${inn2Summary.score.wickets} (${inn2Summary.score.overs})`;
+    }
+    if (match.status === 'completed') {
+      return 'FINAL';
+    }
+    return 'FIELDING';
+  };
 
   const battingTeamName =
     activeInnings?.battingTeam ??
@@ -173,11 +190,7 @@ export const Scoreboard = memo(function Scoreboard({
                   fontWeight: teamABatting && match.status === 'live' ? 700 : 500,
                 }}
               >
-                {teamABatting && match.status === 'live'
-                  ? '● BATTING'
-                  : inn1Summary?.battingTeam === match.teams[0].name
-                    ? `${inn1Summary.score.runs}/${inn1Summary.score.wickets} (${inn1Summary.score.overs})`
-                    : 'FIELDING'}
+                {teamRoleLabel(match.teams[0].name, teamABatting)}
               </div>
             </div>
           </div>
@@ -211,11 +224,7 @@ export const Scoreboard = memo(function Scoreboard({
                   fontWeight: teamBBatting && match.status === 'live' ? 700 : 500,
                 }}
               >
-                {teamBBatting && match.status === 'live'
-                  ? 'BATTING ●'
-                  : inn1Summary?.battingTeam === match.teams[1].name
-                    ? `${inn1Summary.score.runs}/${inn1Summary.score.wickets} (${inn1Summary.score.overs})`
-                    : 'FIELDING'}
+                {teamRoleLabel(match.teams[1].name, teamBBatting)}
               </div>
             </div>
           </div>

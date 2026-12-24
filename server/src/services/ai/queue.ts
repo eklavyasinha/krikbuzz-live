@@ -154,13 +154,13 @@ export class QuotaAwareAiQueue {
   private pickModelFromPool(
     pool: PoolState,
     now: number,
-    excludeKeys?: Set<string>
+    opts?: { excludeKeys?: Set<string>; preferDifferentFrom?: string }
   ): string | null {
     const eligible: Array<{ model: string; idx: number; streak: number }> = [];
     for (let i = 0; i < pool.models.length; i++) {
       const idx = (pool.modelCursor + i) % pool.models.length;
       const candidate = pool.models[idx]!;
-      if (excludeKeys?.has(`${pool.providerName}:${candidate}`)) continue;
+      if (opts?.excludeKeys?.has(`${pool.providerName}:${candidate}`)) continue;
       const cooldownUntil = pool.modelCooldownUntil.get(candidate) ?? 0;
       if (cooldownUntil <= now) {
         eligible.push({
@@ -175,18 +175,34 @@ export class QuotaAwareAiQueue {
 
     // Prefer healthiest models (lowest recent transient failure streak), rotating cleanly among ties
     eligible.sort((a, b) => a.streak - b.streak);
-    const chosen = eligible[0]!;
+    let chosen = eligible[0]!;
+    if (opts?.preferDifferentFrom && chosen.model === opts.preferDifferentFrom) {
+      const healthyAlt = eligible.find(
+        (e) => e.model !== opts.preferDifferentFrom && e.streak <= chosen.streak + 1
+      );
+      if (healthyAlt) {
+        chosen = healthyAlt;
+      }
+    }
     pool.modelCursor = (chosen.idx + 1) % pool.models.length;
     return chosen.model;
   }
 
   private pickCandidate(
     now: number,
-    opts?: { excludeProvider?: string; excludeKeys?: Set<string> }
+    opts?: { excludeProvider?: string; excludeKeys?: Set<string>; preferDifferentKey?: string }
   ): { pool: PoolState; model: string } | null {
     for (const pool of this.pools) {
       if (opts?.excludeProvider && pool.providerName === opts.excludeProvider) continue;
-      const model = this.pickModelFromPool(pool, now, opts?.excludeKeys);
+      const preferPrefix = `${pool.providerName}:`;
+      const preferDifferentFrom =
+        opts?.preferDifferentKey?.startsWith(preferPrefix)
+          ? opts.preferDifferentKey.slice(preferPrefix.length)
+          : undefined;
+      const model = this.pickModelFromPool(pool, now, {
+        excludeKeys: opts?.excludeKeys,
+        preferDifferentFrom,
+      });
       if (model) {
         return { pool, model };
       }
@@ -358,7 +374,14 @@ export class QuotaAwareAiQueue {
           return;
         }
 
-        retryCandidate = this.pickCandidate(Date.now(), { excludeKeys: triedKeys });
+        // Preserve health-aware preference: avoid transient failure only if another healthy model isn't significantly worse
+        if (failureKind === 'transient') {
+          retryCandidate = this.pickCandidate(Date.now(), {
+            preferDifferentKey: `${candidate.pool.providerName}:${candidate.model}`,
+          });
+        } else {
+          retryCandidate = this.pickCandidate(Date.now(), { excludeKeys: triedKeys });
+        }
         if (!retryCandidate && failureKind === 'transient') {
           retryCandidate = candidate;
         }

@@ -37,6 +37,11 @@ async function main() {
   const env = loadEnv({
     DB_DRIVER: usePostgres && process.env.DATABASE_URL ? 'postgres' : 'pglite',
     PGLITE_DATA_DIR: 'memory',
+    AI_COMMENTARY_PROVIDER: cfg.useMock
+      ? 'mock'
+      : process.env.AI_COMMENTARY_PROVIDER === 'groq'
+        ? 'groq'
+        : 'gemini',
   });
 
   if (!cfg.useMock && !env.GEMINI_API_KEY && !env.GROQ_API_KEY) {
@@ -127,18 +132,22 @@ async function main() {
   const avgLatencyMs = stats.completedAi > 0 ? Math.round(stats.totalLatencyMs / stats.completedAi) : 0;
   const observedRpm = elapsedMs > 0 ? Number(((stats.completedAi * 60_000) / elapsedMs).toFixed(2)) : 0;
 
+  const providerNames = providers.map((p) => p.provider.name);
+  const resolvedMode =
+    cfg.useMock || providerNames.includes('mock')
+      ? 'mock-harness'
+      : providerNames.includes('gemini') && providerNames.includes('groq')
+        ? 'live-gemini+groq'
+        : providerNames.includes('groq')
+          ? 'live-groq'
+          : 'live-gemini';
+
   const report = {
     status: stats.completedAi > 0 ? 'PASS' : 'FAIL',
-    mode: cfg.useMock
-      ? 'mock-harness'
-      : env.GROQ_API_KEY && env.GEMINI_API_KEY
-        ? 'live-gemini+groq'
-        : env.GROQ_API_KEY
-          ? 'live-groq'
-          : 'live-gemini',
+    mode: resolvedMode,
     providersConfigured: {
-      gemini: Boolean(env.GEMINI_API_KEY),
-      groq: Boolean(env.GROQ_API_KEY),
+      gemini: providerNames.includes('gemini'),
+      groq: providerNames.includes('groq'),
     },
     providerChain: providers.map((p) => `${p.provider.name}:${p.models.join(',')}`),
     models: env.commentaryModelList,

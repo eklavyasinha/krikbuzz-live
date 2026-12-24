@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import type { PredictionResultNotice } from '../hooks/useMatchSocket';
 import { ApiError, api } from '../lib/api';
@@ -32,15 +32,20 @@ export function PredictionsPanel({
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(
     null
   );
+  const latestTokenRef = useRef<string | null>(token);
+  latestTokenRef.current = token;
 
   const loadMyPredictions = useCallback(async () => {
-    if (!token) {
+    const reqToken = token;
+    if (!reqToken) {
       setPredictions([]);
       return;
     }
     try {
-      const data = await api.getMyPredictions(matchId, token);
-      setPredictions(data.predictions);
+      const data = await api.getMyPredictions(matchId, reqToken);
+      if (latestTokenRef.current === reqToken) {
+        setPredictions(data.predictions);
+      }
     } catch {
       // Non-fatal background sync
     }
@@ -69,7 +74,7 @@ export function PredictionsPanel({
     : undefined;
 
   const settledMatchForBanner =
-    lastPredictionResult && openWindow
+    user && lastPredictionResult && openWindow
       ? predictions.find(
           (p) =>
             p.cycle === openWindow.cycle &&
@@ -143,7 +148,7 @@ export function PredictionsPanel({
             Over {lastPredictionResult.innings}.{lastPredictionResult.over} settled:{' '}
             <strong>{lastPredictionResult.actualRuns} runs</strong> (
             <span className="mono">{lastPredictionResult.bucket}</span>)
-            {settledMatchForBanner ? (
+            {user && settledMatchForBanner ? (
               <span className="mono" style={{ fontWeight: 700, marginLeft: 6 }}>
                 · You earned +{settledMatchForBanner.points ?? 0} pts!
               </span>

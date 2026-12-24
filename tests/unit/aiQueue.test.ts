@@ -261,12 +261,12 @@ describe('AI Commentary & Quota Queue', () => {
 
   it('fails over immediately to Groq when Gemini returns 503/504 and degrades cleanly without GROQ_API_KEY', async () => {
     const withoutGroq = buildCommentaryProviderEntries(
-      loadEnv({ GEMINI_API_KEY: 'gm_test', GROQ_API_KEY: '' })
+      loadEnv({ AI_COMMENTARY_PROVIDER: 'gemini', GEMINI_API_KEY: 'gm_test', GROQ_API_KEY: '' })
     );
     expect(withoutGroq.map((e) => e.provider.name)).toEqual(['gemini']);
 
     const withGroq = buildCommentaryProviderEntries(
-      loadEnv({ GEMINI_API_KEY: 'gm_test', GROQ_API_KEY: 'gsk_test' })
+      loadEnv({ AI_COMMENTARY_PROVIDER: 'gemini', GEMINI_API_KEY: 'gm_test', GROQ_API_KEY: 'gsk_test' })
     );
     expect(withGroq.map((e) => e.provider.name)).toEqual(['gemini', 'groq']);
 

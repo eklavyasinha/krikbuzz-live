@@ -1,0 +1,60 @@
+{
+  "status": "PASS",
+  "mode": "live-gemini+groq",
+  "providersConfigured": {
+    "gemini": true,
+    "groq": true
+  },
+  "providerChain": [
+    "gemini:gemma-4-26b-a4b-it,gemma-4-31b-it",
+    "groq:qwen/qwen3.8-27b,allam-2-7b,openai/gpt-oss-120b,openai/gpt-oss-20b"
+  ],
+  "models": [
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it"
+  ],
+  "groqModels": [
+    "qwen/qwen3.8-27b",
+    "allam-2-7b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b"
+  ],
+  "configuredMaxRpm": 28,
+  "configuredGroqMaxRpm": 25,
+  "targetBalls": 200,
+  "elapsedMs": 602481,
+  "completedAi": 199,
+  "fallbackUsed": 1,
+  "droppedStale": 0,
+  "rateLimitedCount": 1,
+  "aiCoverageRatio": 0.995,
+  "fallbackRatio": 0.005,
+  "avgLatencyMs": 439,
+  "observedAiRpm": 19.82,
+  "totalInputTokens": 21796,
+  "totalOutputTokens": 14210,
+  "perProviderSuccess": {
+    "groq": 175,
+    "gemini": 24
+  },
+  "perProviderFailure": {
+    "gemini": 82,
+    "groq": 10
+  },
+  "perModelSuccess": {
+    "qwen/qwen3.8-27b": 62,
+    "openai/gpt-oss-120b": 60,
+    "gemma-4-26b-a4b-it": 24,
+    "openai/gpt-oss-20b": 9,
+    "allam-2-7b": 44
+  },
+  "perModelFailure": {
+    "gemma-4-26b-a4b-it": 48,
+    "gemma-4-31b-it": 34,
+    "allam-2-7b": 2,
+    "openai/gpt-oss-20b": 7,
+    "openai/gpt-oss-120b": 1
+  },
+  "projectedDailyBalls": 28800,
+  "projectedDailyAiCallsAtMeasuredCoverage": 28656
+}

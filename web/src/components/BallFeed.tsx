@@ -29,13 +29,14 @@ function formatSourceLabel(ball: BallEvent): { label: string; isAi: boolean } {
 }
 
 export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }) {
-  // Compute per-(cycle, innings, over) summaries for crisp broadcast over separators
-  const overSummaries = new Map<string, { runs: number; wickets: number }>();
+  // Compute per-(cycle, innings, over) summaries for visible deliveries, marking truncated oldest slice as partial
+  const overSummaries = new Map<string, { runs: number; wickets: number; hasBallOne: boolean }>();
   for (const b of balls) {
     const key = `${b.cycle}-${b.innings}-${b.over}`;
-    const curr = overSummaries.get(key) ?? { runs: 0, wickets: 0 };
+    const curr = overSummaries.get(key) ?? { runs: 0, wickets: 0, hasBallOne: false };
     curr.runs += b.totalRuns;
     if (b.wicket.isWicket) curr.wickets += 1;
+    if (b.ballInOver === 1) curr.hasBallOne = true;
     overSummaries.set(key, curr);
   }
 
@@ -85,7 +86,9 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                       Inn {ball.innings} · Over {ball.over}
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
-                      {ovStats ? `${ovStats.runs} run${ovStats.runs === 1 ? '' : 's'}${ovStats.wickets > 0 ? ` · ${ovStats.wickets} wkt` : ''} · ` : ''}
+                      {ovStats
+                        ? `${!ovStats.hasBallOne ? 'shown: ' : ''}${ovStats.runs} run${ovStats.runs === 1 ? '' : 's'}${ovStats.wickets > 0 ? ` · ${ovStats.wickets} wkt` : ''} · `
+                        : ''}
                       {ball.scoreAfter.runs}/{ball.scoreAfter.wickets} ({ball.scoreAfter.overs})
                     </span>
                   </div>

@@ -1100,6 +1100,13 @@ button {
   position: relative;
 }
 
+.momentum-bar-fill {
+  width: 100%;
+  border-radius: 4px;
+  opacity: 0.9;
+  transition: height 250ms ease;
+}
+
 .chart-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -1297,6 +1304,7 @@ button {
   .predict-tile,
   .win-prob-fill-a,
   .meter-fill,
+  .momentum-bar-fill,
   .input {
     transition: none;
   }

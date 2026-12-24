@@ -299,7 +299,8 @@ export function computeWinProbability(
   if (match.currentInnings === 1 || match.target === null) {
     const legalBalls = match.score.legalBalls;
     const wicketsInHand = Math.max(0, 10 - match.score.wickets);
-    const remainingOvers = Math.max(0, (120 - legalBalls) / 6);
+    const inningsEnded = match.status === 'innings_break' || wicketsInHand === 0 || legalBalls >= 120;
+    const remainingOvers = inningsEnded ? 0 : Math.max(0, (120 - legalBalls) / 6);
     const blendedRpo = legalBalls > 0 ? match.score.runRate * 0.6 + 8.25 * 0.4 : 8.25;
     const wicketFactor = 0.55 + 0.045 * wicketsInHand;
     const projectedTotal =

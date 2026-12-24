@@ -422,5 +422,17 @@ describe('Predictions, Moderation & Ask Grounding Unit Tests', () => {
     );
     expect(easyChaseFacts.winProbability.teamB).toBeGreaterThan(70);
     expect(hardChaseFacts.winProbability.teamB).toBeLessThan(20);
+
+    const allOutInn1Break = computeMatchScorecardFacts(
+      {
+        ...makeSampleMatch(),
+        status: 'innings_break',
+        currentInnings: 1,
+        target: 121,
+        score: buildScoreSnapshot(120, 10, 60),
+      },
+      baseBalls
+    );
+    expect(allOutInn1Break.winProbability.teamA).toBeLessThan(25);
   });
 });

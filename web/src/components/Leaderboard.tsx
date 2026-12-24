@@ -28,11 +28,14 @@ export const Leaderboard = memo(function Leaderboard({
     prevRanksRef.current = nextMap;
     if (moves.size > 0) {
       setRankMoves(moves);
-      const timer = setTimeout(() => setRankMoves(new Map()), 2000);
-      return () => clearTimeout(timer);
     }
-    return undefined;
   }, [entries]);
+
+  useEffect(() => {
+    if (rankMoves.size === 0) return;
+    const timer = setTimeout(() => setRankMoves(new Map()), 2000);
+    return () => clearTimeout(timer);
+  }, [rankMoves]);
 
   const topThree = entries.slice(0, 3);
   const podiumOrder =

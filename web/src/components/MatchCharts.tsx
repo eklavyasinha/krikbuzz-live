@@ -156,13 +156,10 @@ export const MatchCharts = memo(function MatchCharts({
                     />
                   )}
                   <div
+                    className="momentum-bar-fill"
                     style={{
-                      width: '100%',
                       height: `${pct}%`,
-                      borderRadius: 4,
                       background: color,
-                      opacity: 0.9,
-                      transition: 'height 250ms ease',
                     }}
                   />
                 </div>
