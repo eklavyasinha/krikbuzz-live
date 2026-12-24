@@ -1,0 +1,15 @@
+{
+  "status": "PASS",
+  "target": "https://krikbuzz-live-0dki.onrender.com",
+  "startedAt": "2026-12-24T16:43:26.167Z",
+  "finishedAt": "2026-12-24T18:43:32.767Z",
+  "elapsedMs": 7206594,
+  "totalBallsReceived": 2341,
+  "finalSeq": 2935,
+  "duplicateSeqs": 0,
+  "missingSeqGaps": 0,
+  "reconnectCycles": 7,
+  "healthChecks": 691,
+  "healthFailures": 0,
+  "maxGapBetweenBallsMs": 349057
+}
