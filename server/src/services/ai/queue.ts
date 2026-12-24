@@ -164,8 +164,9 @@ export class QuotaAwareAiQueue {
       const message = err instanceof Error ? err.message : String(err);
       if (/429|quota|rate.?limit|resource_exhausted/i.test(message)) {
         this.stats.rateLimitedCount += 1;
-        // Back off this model for 60s when quota/429 hits
         this.modelCooldownUntil.set(model, Date.now() + 60_000);
+      } else if (/503|504|unavailable|deadline_exceeded/i.test(message)) {
+        this.modelCooldownUntil.set(model, Date.now() + 2_000);
       }
 
       // Single retry on an alternate model if available and not stale
@@ -187,6 +188,8 @@ export class QuotaAwareAiQueue {
           if (/429|quota|rate.?limit|resource_exhausted/i.test(retryMsg)) {
             this.stats.rateLimitedCount += 1;
             this.modelCooldownUntil.set(retryModel, Date.now() + 60_000);
+          } else if (/503|504|unavailable|deadline_exceeded/i.test(retryMsg)) {
+            this.modelCooldownUntil.set(retryModel, Date.now() + 2_000);
           }
         }
       }

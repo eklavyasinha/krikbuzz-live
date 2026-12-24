@@ -22,7 +22,13 @@ services:
       - key: AI_COMMENTARY_PROVIDER
         value: gemini
       - key: AI_COMMENTARY_MODELS
-        value: gemma-4-31b-it,gemma-4-26b-a4b-it
+        value: gemma-4-26b-a4b-it,gemma-4-31b-it
+      - key: AI_COMMENTARY_RPM
+        value: "20"
+      - key: AI_COMMENTARY_CONCURRENCY
+        value: "3"
+      - key: AI_COMMENTARY_TIMEOUT_MS
+        value: "10000"
       - key: AI_MODERATION_PROVIDER
         value: gemini
       - key: AI_MODERATION_MODEL

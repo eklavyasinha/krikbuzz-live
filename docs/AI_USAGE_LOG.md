@@ -18,3 +18,5 @@ Honest log of AI assistance used during development, what was verified manually,
 - **Real verification executed:**
   - `vitest run`: `6/6` suites, `20/20` tests passed locally.
   - Built server (`dist/server/src/index.js`) verified at 3s tick cadence: 50-client WS fan-out `max=2ms` spread, `verify-live` reconnect replay passed, graceful `SIGTERM` shutdown passed.
+  - Supabase Free PostgreSQL verified via `npm run db:init` (`001_init.sql` applied, `Index Only Scan using uq_balls_match_seq`).
+  - Live Gemini/Gemma API inspection revealed `gemma-4-26b-a4b-it` / `gemma-4-31b-it` require `models.generateContent` with `ThinkingLevel.MINIMAL` (otherwise thinking exhausts `maxOutputTokens`) and Google API enforces `>=10000ms` server timeout (`400 INVALID_ARGUMENT` below 10s). Fixed in `server/src/services/ai/provider.ts` and started 600-ball / 30-min benchmark in background.

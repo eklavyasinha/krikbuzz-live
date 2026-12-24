@@ -9,9 +9,9 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
-| G-01 | [BRIEF] | Fresh public GitHub repo created after 2026-12-21 00:00 IST, commits across days, no secrets | `.git`, `.gitignore`, `.env.example`, GitHub remote | `git log`, secret scan (`gitleaks`/regex), incognito URL check | [~] |
-| G-02 | [EXTENSION] | Hosting decision & skeleton deployed (health + WS echo + DB tick) + 2h soak test + 50-client WS test + restart recovery | `server/src/index.ts`, `Dockerfile`, `render.yaml`, `server/db/migrations/001_init.sql` | Local Vitest + `ws-load-50` + `verify-live` PASS; live Render deploy & 2h soak BLOCKED on external setup | [~] |
-| G-03 | [EXTENSION] | AI quota audit & 30-min (600-ball) commentary gate benchmark | `server/src/services/ai/*`, `scripts/gate-ai-benchmark.ts` | Mock harness PASS; live Gemini/Gemma benchmark BLOCKED on `GEMINI_API_KEY` | [~] |
+| G-01 | [BRIEF] | Fresh public GitHub repo created after 2026-12-21 00:00 IST, commits across days, no secrets | `.git`, `.gitignore`, `.env.example`, `https://github.com/eklavyasinha/krikbuzz-live` | `gh repo view` verified `PUBLIC`, secret scan clean | [x] |
+| G-02 | [EXTENSION] | Hosting decision & skeleton deployed (health + WS echo + DB tick) + 2h soak test + 50-client WS test + restart recovery | `server/src/index.ts`, `Dockerfile`, `render.yaml`, `server/db/migrations/001_init.sql` | Supabase `001_init.sql` + local Vitest + `ws-load-50` + `verify-live` PASS; Render deploy & 2h soak awaiting Render URL | [~] |
+| G-03 | [EXTENSION] | AI quota audit & 30-min (600-ball) commentary gate benchmark | `server/src/services/ai/*`, `scripts/gate-ai-benchmark.ts` | 5-ball live Gemma smoke PASS; 600-ball 30-min live benchmark running in background | [~] |
 | G-04 | [BRIEF] | Requirement → file → test mapping maintained live; decision log + AI usage log | `docs/REQUIREMENT_CHECKLIST.md`, `docs/DECISION_LOG.md`, `docs/AI_USAGE_LOG.md` | Updated every phase | [x] |
 
 ## Phase 2 — Database, Auth & Roles (M1 — 10 pts)

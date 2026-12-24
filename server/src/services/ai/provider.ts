@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('ai:provider');
@@ -28,35 +28,84 @@ export interface AiProvider {
 
 export class GeminiAiProvider implements AiProvider {
   readonly name = 'gemini';
-  private readonly client: GoogleGenAI;
+  private readonly apiKey: string;
 
   constructor(apiKey: string) {
-    this.client = new GoogleGenAI({ apiKey });
+    this.apiKey = apiKey;
   }
 
   async generateText(req: AiGenerationRequest): Promise<AiGenerationResult> {
     const started = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), req.timeoutMs);
+    // Gemini API enforces a minimum 10,000ms X-Server-Timeout header; keep httpOptions.timeout >= 10s
+    const serverTimeoutMs = Math.max(10_000, req.timeoutMs);
+    const client = new GoogleGenAI({
+      apiKey: this.apiKey,
+      httpOptions: { timeout: serverTimeoutMs },
+    });
+
+    const runWithClientTimeout = async <T>(promise: Promise<T>): Promise<T> => {
+      if (req.timeoutMs >= serverTimeoutMs) {
+        return promise;
+      }
+      return Promise.race([
+        promise,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`Gemini client timeout after ${req.timeoutMs}ms`)),
+            req.timeoutMs
+          )
+        ),
+      ]);
+    };
 
     try {
-      const interaction = await Promise.race([
-        this.client.interactions.create({
+      // Gemma models advertise generateContent (with ThinkingLevel.MINIMAL to avoid thinking-token exhaustion);
+      // Gemini models work with both generateContent and interactions.create.
+      if (req.model.startsWith('gemma-')) {
+        const res = await runWithClientTimeout(
+          client.models.generateContent({
+            model: req.model,
+            contents: req.prompt,
+            config: {
+              systemInstruction: req.systemInstruction,
+              maxOutputTokens: Math.max(120, req.maxOutputTokens),
+              temperature: req.temperature ?? 0.3,
+              thinkingConfig: {
+                thinkingLevel: ThinkingLevel.MINIMAL,
+              },
+            },
+          })
+        );
+
+        const text = (res.text ?? '').trim();
+        if (!text) {
+          throw new Error(`Empty response from model ${req.model}`);
+        }
+
+        const usage = res.usageMetadata;
+        return {
+          text,
+          model: req.model,
+          latencyMs: Date.now() - started,
+          inputTokens: usage?.promptTokenCount ?? 0,
+          outputTokens: usage?.candidatesTokenCount ?? 0,
+          totalTokens: usage?.totalTokenCount ?? 0,
+        };
+      }
+
+      const interaction = await runWithClientTimeout(
+        client.interactions.create({
           model: req.model,
           input: req.prompt,
           system_instruction: req.systemInstruction,
           store: false,
           generation_config: {
-            max_output_tokens: req.maxOutputTokens,
+            max_output_tokens: Math.max(100, req.maxOutputTokens),
             temperature: req.temperature ?? 0.3,
+            thinking_level: 'minimal',
           },
-        }),
-        new Promise<never>((_, reject) => {
-          controller.signal.addEventListener('abort', () => {
-            reject(new Error(`Gemini request timed out after ${req.timeoutMs}ms`));
-          });
-        }),
-      ]);
+        })
+      );
 
       const text = (interaction.output_text ?? '').trim();
       if (!text) {
@@ -79,8 +128,6 @@ export class GeminiAiProvider implements AiProvider {
         err,
       });
       throw err;
-    } finally {
-      clearTimeout(timer);
     }
   }
 }
