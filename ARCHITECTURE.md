@@ -93,11 +93,13 @@ Implemented in `server/src/simulator/engine.ts` and `runner.ts`:
 Implemented in `server/src/services/ai/*`:
 
 - Balls persist and broadcast immediately with `commentary: null`.
-- `CommentaryService` enqueues an async task into `QuotaAwareAiQueue`, prioritizing `gemma-4-26b-a4b-it` before `gemma-4-31b-it`, enforcing RPM spacing (`AI_COMMENTARY_RPM=20`), `10,000 ms` request timeout (Google Gemini API enforces `>=10s` server deadlines) with `ThinkingLevel.MINIMAL`, single retry on alternate model with 60s `429` / 2s `503`/`504` cooldown, and dropping stale tasks > 12 balls behind live.
-- Prompt passes only structured JSON facts for the single delivery; `validateCommentaryOutput` rejects multiline/overlong output or mismatched scores/wickets.
+- `CommentaryService` enqueues an async task into `QuotaAwareAiQueue`, prioritizing healthy `gemma-4-26b-a4b-it` before `gemma-4-31b-it` (using rolling transient-failure streaks and adaptive cooldowns `[0s, 2.5s, 8s, 20s]`), enforcing RPM spacing (`AI_COMMENTARY_RPM=28`, within each Gemma 4 model's 30 RPM / 16K TPM / 14.4K RPD limit), `12,000 ms` request timeout with `ThinkingLevel.MINIMAL`, single backoff retry (`1,500–2,100 ms` jittered) on transient `503`/`504` spikes, `60s` cooldown on `429`, and dropping stale tasks > 12 balls behind live.
+- Compact delivery prompt keeps input tokens ~`63` tokens/call (`~1,800 TPM` at 28 req/min, safely under `16K TPM`). `validateCommentaryOutput` rejects multiline/overlong output or mismatched scores/wickets.
 - On timeout, error, validation failure, or missing key, deterministic `buildFallbackCommentary` writes `commentary_source = 'fallback'`. Fallback lines are never labeled AI-generated.
-- **Measured 600-ball / 30-min live benchmark (`docs/ai-gate-report.json`):** `234/600` AI (**39.0%**), `366/600` fallback (**61.0%**), `2,198 ms` avg AI latency (`7.78` observed AI RPM). Upstream `503 UNAVAILABLE` and `504 DEADLINE_EXCEEDED` spikes caused the majority of fallbacks (`gemma-4-26b-a4b-it`: `212` ok / `292` fail; `gemma-4-31b-it`: `22` ok / `368` fail).
-- Chat moderation and Ask phrasing run on `gemini-3.5-flash-lite`; Ask computes ground-truth stats directly from stored Postgres balls and rejects any LLM rephrasing that introduces ungrounded numbers or swaps squad player names.
+- **Measured benchmarks:**
+  - Baseline 600-ball / 30-min (`docs/ai-gate-report.json`, 18:37–19:07 IST): `234/600` AI (**39.0%**), `366/600` fallback (**61.0%**), `2,198 ms` avg AI latency (`gemma-4-26b-a4b-it`: `212` ok / `292` fail; `gemma-4-31b-it`: `22` ok / `368` fail).
+  - Post-optimization 200-ball (`docs/ai-gate-report-200.json`, 22:26–22:36 IST): `20/200` AI (**10.0%**), `180/200` fallback (**90.0%**), `1,872 ms` avg AI latency, `62.6` avg input tokens/call (`gemma-4-26b-a4b-it`: `20` ok / `108` fail; `gemma-4-31b-it`: `0` ok / `70` fail during peak evening upstream `503 UNAVAILABLE` / `504 DEADLINE_EXCEEDED` capacity load; only `4` rate limits).
+- Chat moderation and Ask phrasing use `gemini-3.1-flash-lite` (15 RPM / 250K TPM / 500 RPD free-tier quota; observed `878 ms` sample latency vs `4,445 ms` on `gemini-3.5-flash-lite`); Ask computes ground-truth stats directly from stored Postgres balls and rejects any LLM rephrasing that introduces ungrounded numbers or swaps squad player names.
 
 ---
 

@@ -2,7 +2,7 @@
 
 Real-time T20 cricket match centre with sub-second WebSocket fan-out, reconnect missed-ball replay, per-over predictions & leaderboard, moderated fan chat, and grounded AI commentary & Q&A.
 
-> **Current Build Stage:** All mandatory backend & frontend features (**M1–M7**) built and verified locally (`40/40` Vitest tests, `116 kB` Next.js static export, Supabase Free PostgreSQL schema applied, 600-ball live Gemma benchmark **PASS** at 39% AI / 61% honest fallback). Awaiting **Render Free** deploy for live URL verification and the 2-hour live soak test. See [TEST_RESULTS.md](TEST_RESULTS.md) for exact PASS / BLOCKED statuses.
+- **Live Deployment:** `https://krikbuzz-live-0dki.onrender.com` (Render Free Docker web service + Supabase Free PostgreSQL + UptimeRobot 5-minute `/api/health` pinger)
 
 ---
 
@@ -11,9 +11,9 @@ Real-time T20 cricket match centre with sub-second WebSocket fan-out, reconnect 
 - **Backend & Realtime:** Node.js 22+ · Express · TypeScript · `ws` WebSocket hub
 - **Simulator:** In-process drift-corrected 3-second T20 delivery engine with PostgreSQL lease lock, monotonic sequence continuity, and persisted state recovery
 - **Database:** PostgreSQL (`pg` parameterized queries + numbered SQL migrations `001_init.sql` & `002_core_features.sql`) hosted on **Supabase Free** (local test fallback uses `@electric-sql/pglite` only when `DATABASE_URL` is absent in dev/test)
-- **Frontend:** Next.js 15 (React + TypeScript, `output: 'export'` served from Express in production, dark navy `#101820` + lime `#B7E36A`, mobile-first + desktop 2-column layout)
-- **AI:** `@google/genai` (`^3.12.0`) prioritizing `gemma-4-26b-a4b-it`, `gemma-4-31b-it` for non-blocking commentary and `gemini-3.5-flash-lite` for chat moderation & Ask phrasing, backed by quota-aware queue and templated fallbacks
-- **Hosting:** Portable Docker single-service deployment targeting **Render Free** + external `/api/health` monitor ([UPTIME_SETUP.md](docs/UPTIME_SETUP.md))
+- **Frontend:** Next.js 15 (React + TypeScript, `output: 'export'` with self-hosted `.woff2` fonts via `next/font/local` served from Express in production, dark navy `#101820` + lime `#B7E36A` + teal `#36B6A0`, Manhattan & Run-Rate Worm charts, sticky mini-scorebar, mobile 5-tab bottom bar)
+- **AI:** `@google/genai` (`^3.12.0`) prioritizing `gemma-4-26b-a4b-it` with `gemma-4-31b-it` fallback/rotation for async non-blocking commentary, and `gemini-3.1-flash-lite` for chat moderation & Ask phrasing, backed by quota-aware queue, jittered backoff retry, and honest templated fallbacks (`commentary_source: 'ai' | 'fallback'`)
+- **Hosting:** Portable offline-font Docker single-service deployment on **Render Free** + external `/api/health` monitor ([UPTIME_SETUP.md](docs/UPTIME_SETUP.md))
 
 ---
 
@@ -52,7 +52,7 @@ npm test
 npm run dev
 ```
 
-When `DATABASE_URL` is unset in `development` or `test`, the server runs on a clearly logged local `@electric-sql/pglite` PostgreSQL fallback. Production (`NODE_ENV=production`) strictly requires `DATABASE_URL` and `JWT_SECRET`.
+When `DATABASE_URL` is unset in `development` or `test`, the server runs on a clearly logged local `@electric-sql/pglite` PostgreSQL fallback. Production (`NODE_ENV=production`) strictly requires `DATABASE_URL` and `JWT_SECRET`. Docker builds require zero external font downloads thanks to self-hosted `.woff2` assets under `web/src/app/fonts/`.
 
 ## Gate & Benchmark Scripts
 
@@ -67,7 +67,7 @@ npm run gate:live -- --http http://localhost:4000    # Live health + reconnect r
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System design, database schema, WebSocket replay protocol, AI quota & failure policies, scaling analysis
-- [TEST_RESULTS.md](TEST_RESULTS.md) — Honest measured test & gate results
+- [TEST_RESULTS.md](TEST_RESULTS.md) — Honest measured live & local test and gate results
 - [docs/REQUIREMENT_CHECKLIST.md](docs/REQUIREMENT_CHECKLIST.md) — Live requirement-to-file-to-test matrix
 - [docs/DECISION_LOG.md](docs/DECISION_LOG.md) — Engineering decisions & trade-offs
 - [docs/AI_USAGE_LOG.md](docs/AI_USAGE_LOG.md) — Honest AI usage & verification log

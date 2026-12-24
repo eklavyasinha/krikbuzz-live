@@ -67,7 +67,6 @@ export function ChatPanel({
         return [...withoutTemp, res.message];
       });
     } catch (err) {
-      // Visible rollback on 422 moderation or 429 rate-limit
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setText(trimmed);
       if (err instanceof ApiError) {
@@ -88,57 +87,63 @@ export function ChatPanel({
     <section className="panel" aria-label="Fan chat">
       <div className="panel-header">
         <h2 className="panel-title">Fan Chat</h2>
-        <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          5 msgs / 10s · AI moderated
+        <span className="status-pill mono" style={{ padding: '2px 8px', fontSize: 11 }}>
+          AI moderated · 5/10s
         </span>
       </div>
 
       <div
         ref={listRef}
         style={{
-          height: 280,
+          height: 290,
           overflowY: 'auto',
           padding: 14,
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: 8,
           background: 'var(--bg-void)',
         }}
       >
         {messages.length === 0 ? (
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            No messages yet. Start the match-day conversation.
+          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: 'auto', textAlign: 'center' }}>
+            No fan reactions yet. Start the match-day thread!
           </div>
         ) : (
-          messages.map((m) => (
-            <div
-              key={m.id}
-              style={{
-                opacity: m.optimistic ? 0.65 : 1,
-                padding: '8px 10px',
-                borderRadius: 8,
-                background: 'var(--surface-1)',
-                border: '1px solid rgba(52, 65, 76, 0.5)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-                <strong style={{ color: 'var(--accent-lime)' }}>{m.name}</strong>
-                <span className="mono" style={{ color: 'var(--text-secondary)', fontSize: 11 }}>
-                  {m.optimistic
-                    ? 'sending…'
-                    : new Date(m.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                </span>
+          messages.map((m) => {
+            const isMine = user?.id === m.userId;
+            return (
+              <div
+                key={m.id}
+                style={{
+                  opacity: m.optimistic ? 0.65 : 1,
+                  padding: '9px 11px',
+                  borderRadius: 10,
+                  background: isMine ? 'rgba(183, 227, 106, 0.08)' : 'var(--surface-1)',
+                  border: '1px solid',
+                  borderColor: isMine ? 'rgba(183, 227, 106, 0.35)' : 'rgba(45, 59, 71, 0.7)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                  <strong style={{ color: isMine ? 'var(--accent-lime)' : 'var(--accent-teal)' }}>
+                    {m.name}
+                  </strong>
+                  <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                    {m.optimistic
+                      ? 'sending…'
+                      : new Date(m.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                  </span>
+                </div>
+                <div style={{ fontSize: 13.5, marginTop: 3, wordBreak: 'break-word' }}>{m.text}</div>
               </div>
-              <div style={{ fontSize: 14, marginTop: 3, wordBreak: 'break-word' }}>{m.text}</div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
-      <div className="panel-body" style={{ borderTop: '1px solid rgba(52, 65, 76, 0.7)' }}>
+      <div className="panel-body" style={{ borderTop: '1px solid rgba(45, 59, 71, 0.8)' }}>
         {errorMsg && (
           <div className="alert alert--error" role="alert" style={{ marginBottom: 10 }}>
             {errorMsg}
@@ -169,7 +174,7 @@ export function ChatPanel({
               onChange={(e) => setText(e.target.value)}
             />
             <button type="submit" className="btn btn-primary" disabled={sending}>
-              {sending ? 'Sending…' : 'Send Message'}
+              {sending ? 'Sending…' : 'Send'}
             </button>
           </form>
         )}

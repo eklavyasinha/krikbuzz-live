@@ -175,4 +175,83 @@ describe('AI Commentary & Quota Queue', () => {
     expect(res.balls[0]?.commentary).toContain('SIX!');
     await db.close();
   });
+
+  it('prefers healthier model on repeated 503/504 and succeeds via backoff retry', async () => {
+    const db = createDbPool({
+      resolvedDbDriver: 'pglite',
+      DATABASE_URL: undefined,
+      PGLITE_DATA_DIR: 'memory',
+    });
+    await runMigrations(db);
+    const matchRepo = new MatchRepository(db);
+    const ballRepo = new BallRepository(db);
+    await matchRepo.ensureDemoMatchSeeded();
+
+    let calls26b = 0;
+    const provider = new MockAiProvider(async (req) => {
+      if (req.model === 'gemma-4-31b-it') {
+        throw new Error('504 DEADLINE_EXCEEDED');
+      }
+      calls26b += 1;
+      if (calls26b <= 2) {
+        throw new Error('503 UNAVAILABLE');
+      }
+      return 'Lofted straight down the ground for six!';
+    });
+
+    const service = new CommentaryService(provider, ballRepo, null, {
+      models: ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
+      maxRpm: 600,
+      concurrency: 1,
+      timeoutMs: 1000,
+      retryBackoffMs: 25,
+      transientCooldownsMs: [0, 30, 60],
+    });
+
+    const addBall = (seq: number, scoreRuns: number) =>
+      ballRepo.appendBallAtomic({
+        matchId: 'demo',
+        cycle: 1,
+        innings: 1,
+        over: 1,
+        ballInOver: seq,
+        legalBall: true,
+        batter: 'Nikhil Sawant',
+        nonStriker: 'Omkar Phadke',
+        bowler: 'Sujay Shenoy',
+        battingTeam: 'Mumbai Mariners',
+        runsOffBat: 6,
+        extrasType: null,
+        extrasRuns: 0,
+        totalRuns: 6,
+        isWicket: false,
+        wicketType: null,
+        playerOut: null,
+        scoreRuns,
+        scoreWickets: 0,
+        scoreLegalBalls: seq,
+        nextMatchStatus: 'live',
+        nextTarget: null,
+      });
+
+    const b1 = await addBall(1, 6);
+    const b2 = await addBall(2, 12);
+    const b3 = await addBall(3, 18);
+
+    // b1 tries 26b (503) + 31b (504) -> fallback (both models streak=1);
+    // b2 tries 26b (503, streak=2) + avoids 31b or cools 31b -> once 31b hits streak 2, b3 uses 26b and retries 26b to succeed!
+    service.enqueueForBall(b1);
+    await service.queue.waitForIdle(2_000);
+    service.enqueueForBall(b2);
+    await service.queue.waitForIdle(2_000);
+    service.enqueueForBall(b3);
+    await service.queue.waitForIdle(2_000);
+    await service.stop();
+
+    const res = await ballRepo.getBallsSince('demo', 0);
+    // At least b2 & b3 or b3 succeeds via healthy 26b preference without deadlocked cooldowns
+    expect(res.balls[2]?.commentarySource).toBe('ai');
+    expect(service.queue.stats.perModelSuccess['gemma-4-26b-a4b-it']).toBeGreaterThanOrEqual(1);
+    await db.close();
+  });
 });

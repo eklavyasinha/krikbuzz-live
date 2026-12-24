@@ -2,6 +2,7 @@
 
 import React, { memo } from 'react';
 import type { MatchScorecardFacts } from '../lib/types';
+import { MatchCharts } from './MatchCharts';
 
 export const Scorecard = memo(function Scorecard({
   scorecard,
@@ -12,10 +13,11 @@ export const Scorecard = memo(function Scorecard({
     return (
       <section className="panel" aria-label="Full match scorecard">
         <div className="panel-header">
-          <h2 className="panel-title">Scorecard</h2>
+          <h2 className="panel-title">Scorecard & Momentum</h2>
         </div>
         <div className="panel-body" style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-          No balls have been recorded in this cycle yet.
+          No balls have been recorded in this cycle yet. Scorecard tables and over charts appear
+          on the first delivery.
         </div>
       </section>
     );
@@ -25,23 +27,32 @@ export const Scorecard = memo(function Scorecard({
     <section className="panel" aria-label="Full match scorecard">
       <div className="panel-header">
         <h2 className="panel-title">Full Scorecard · Cycle #{scorecard.cycle}</h2>
+        <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+          Derived from ball ledger
+        </span>
       </div>
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+        <MatchCharts innings={scorecard.innings} target={scorecard.target} />
+
         {[...scorecard.innings].reverse().map((inn) => (
           <div key={inn.innings} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                alignItems: 'baseline',
+                alignItems: 'center',
                 flexWrap: 'wrap',
                 gap: 8,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--bg-void)',
+                border: '1px solid var(--border-slate)',
               }}
             >
               <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
                 Innings {inn.innings}: {inn.battingTeam}
               </h3>
-              <span className="tabular" style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent-lime)' }}>
+              <span className="mono" style={{ fontSize: 14, fontWeight: 700, color: 'var(--accent-lime)' }}>
                 {inn.score.runs}/{inn.score.wickets} ({inn.score.overs} ov · RR{' '}
                 {inn.score.runRate.toFixed(2)})
               </span>
@@ -111,7 +122,10 @@ export const Scorecard = memo(function Scorecard({
                       <td style={{ fontWeight: 600 }}>{bw.name}</td>
                       <td className="num">{bw.overs}</td>
                       <td className="num">{bw.runsConceded}</td>
-                      <td className="num" style={{ fontWeight: 700, color: bw.wickets > 0 ? 'var(--accent-lime)' : undefined }}>
+                      <td
+                        className="num"
+                        style={{ fontWeight: 700, color: bw.wickets > 0 ? 'var(--accent-lime)' : undefined }}
+                      >
                         {bw.wickets}
                       </td>
                       <td className="num">{bw.economy.toFixed(2)}</td>
@@ -120,31 +134,6 @@ export const Scorecard = memo(function Scorecard({
                 </tbody>
               </table>
             </div>
-
-            {inn.overTotals.length > 0 && (
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                  Over-by-over momentum
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {inn.overTotals.map((ov) => (
-                    <span
-                      key={ov.over}
-                      className="mono"
-                      style={{
-                        padding: '4px 8px',
-                        borderRadius: 6,
-                        background: 'var(--surface-2)',
-                        border: '1px solid var(--border-slate)',
-                        fontSize: 12,
-                      }}
-                    >
-                      Ov {ov.over}: {ov.runs}r{ov.wickets > 0 ? `/${ov.wickets}w` : ''}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         ))}
       </div>

@@ -31,3 +31,9 @@ Maintain chronologically from Day 1 for the 15–20 minute AI walkthrough.
 
 9. **Deterministic Facts First + Strict Summary/Player Attribution Verification for Ask the Match**
    - **Why:** Even with `temperature: 0`, free-tier LLMs can swap player names or reuse team totals when summarizing JSON. Computing verified match facts deterministically from PostgreSQL (`ball`/`match` tables) and rejecting any phrased LLM output that introduces numbers absent from that specific fact summary or swaps/drops squad player names prevents hallucinated sports stats.
+
+10. **Self-Hosted `.woff2` Fonts via `next/font/local` + `.dockerignore` (Offline Container Builds)**
+    - **Why:** Loading `Inter`, `Barlow Condensed`, and `JetBrains Mono` from `next/font/google` failed during Render Docker builds due to outbound Google Fonts fetching in webpack. Committing the 9 Latin `.woff2` font files (~203 KB total) under `web/src/app/fonts/` and switching `layout.tsx` to `next/font/local` (with `.dockerignore` excluding host `node_modules`) makes `docker build --no-cache .` 100% self-contained and verified at `61.4s`.
+
+11. **Adaptive AI Queue Health Weighting, Jittered Backoff Retry, and `gemini-3.1-flash-lite` Switch**
+    - **Why:** Live diagnostics showed `gemini-3.1-flash-lite` responded in `878 ms` vs `4,445 ms` on `gemini-3.5-flash-lite` and aligns with the verified `15 RPM / 250K TPM / 500 RPD` free-tier budget for Moderation & Ask. For commentary, shortening prompts cut average input tokens by `54%` (`136 -> 62.6` tokens/call, `< 2,000 TPM` under 16K TPM), while adaptive failure streaks (`[0s, 2.5s, 8s, 20s]`) + `1.5s–2.1s` backoff retry prevent `gemma-4-31b-it` timeouts from blocking healthy `gemma-4-26b-a4b-it` capacity. Honest `commentary_source: 'ai' | 'fallback'` remains strictly enforced.

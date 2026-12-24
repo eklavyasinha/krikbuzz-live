@@ -60,28 +60,24 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
 }
 
 export function buildCommentaryPrompt(ball: BallEvent): string {
-  return JSON.stringify({
-    innings: ball.innings,
-    overBall: `${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : ' (extra)'}`,
-    battingTeam: ball.battingTeam,
-    batter: ball.batter,
-    bowler: ball.bowler,
-    runsOffBat: ball.runsOffBat,
-    extras: ball.extras,
-    totalRuns: ball.totalRuns,
-    wicket: ball.wicket,
-    scoreAfter: `${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} in ${ball.scoreAfter.overs} overs`,
-  });
+  const event = ball.wicket.isWicket
+    ? `WICKET(${ball.wicket.type ?? 'out'})`
+    : ball.extras.type
+      ? `${ball.extras.type}+${ball.totalRuns}r`
+      : `${ball.runsOffBat}r`;
+  return `Inn${ball.innings} ${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'} | ${ball.batter} vs ${ball.bowler} | ${event} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs})`;
 }
 
 const COMMENTARY_SYSTEM_INSTRUCTION =
-  'You are a concise cricket radio commentator. Write ONE crisp commentary sentence (max 160 chars) strictly from the provided JSON delivery facts. Do not invent player stats, match history, or numbers not in the JSON.';
+  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Use ONLY facts/numbers given.';
 
 export interface CommentaryServiceOptions {
   models: string[];
   maxRpm: number;
   concurrency: number;
   timeoutMs: number;
+  retryBackoffMs?: number;
+  transientCooldownsMs?: number[];
   getLatestSeq?: (matchId: string) => number;
 }
 
@@ -98,6 +94,8 @@ export class CommentaryService {
       models: options.models,
       maxRpm: options.maxRpm,
       concurrency: options.concurrency,
+      retryBackoffMs: options.retryBackoffMs,
+      transientCooldownsMs: options.transientCooldownsMs,
     });
   }
 

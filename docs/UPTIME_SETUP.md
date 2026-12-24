@@ -7,8 +7,8 @@ Render Free spins down services after ~15 minutes without inbound HTTP traffic a
 1. **External HTTP Monitor (UptimeRobot Free):**
    - Monitor Type: `HTTP(s)`
    - Friendly Name: `Krikbuzz Live Health`
-   - URL: `https://<your-render-service>.onrender.com/api/health`
-   - Monitoring Interval: `Every 5 minutes` (or `10 minutes`, safely below Render's ~15-minute idle timeout)
+   - URL: `https://krikbuzz-live-0dki.onrender.com/api/health`
+   - Monitoring Interval: `Every 5 minutes` (safely below Render's ~15-minute idle timeout)
    - Expected Status: `200` with keyword `"status":"ok"`
 2. **Database Activity (Supabase Free):**
    - Supabase Free pauses inactive projects after ~7 days; the 3-second simulator writes + `/api/health` `SELECT 1` probes keep database activity continuous.

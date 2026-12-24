@@ -1,39 +1,35 @@
 # Krikbuzz Live — Test & Feasibility Gate Results
 
-Status key: **PASS** (executed and passed) · **FAIL** (executed and failed) · **BLOCKED** (missing external credentials/host) · **NOT RUN** (not yet executed).
+Status key: **PASS** (executed and passed) · **FAIL** (executed and failed) · **IN PROGRESS** (running in background) · **BLOCKED** (missing external credentials/host) · **NOT RUN** (not yet executed).
 
 ---
 
-## §25 Feasibility Gate Ledger
+## §25 Feasibility Gate & Live Production Verification (`https://krikbuzz-live-0dki.onrender.com`)
 
 | # | Gate Item | Environment | Status | Measured Result / Notes |
 |---|---|---|---|---|
-| 1 | Render deployment live | Render Free | **BLOCKED** | Public repo pushed (`eklavyasinha/krikbuzz-live`), `Dockerfile` + `render.yaml` ready; awaiting Render Blueprint deploy & env vars |
-| 2 | Supabase Free PostgreSQL connect + migrations | Supabase Free | **PASS** | Connected to `aws-0-ap-northeast-1.pooler.supabase.com:5432`, applied `001_init.sql` & `002_core_features.sql`, seeded `demo`, `EXPLAIN` confirmed `Index Only Scan using uq_balls_match_seq` (`930ms` cold ping) |
-| 3 | Simulator emits 1 ball every 3s | Local compiled server (`dist`) | **PASS** *(local)* | Verified `SIMULATOR_TICK_MS=3000` emitting monotonic `seq` 1..8 against local PGlite (`ws-load-50` + `verify-live`) |
-| 4 | 2-hour soak test | Live Render URL | **BLOCKED** | `scripts/soak-test.ts` built & typechecked; awaiting live Render URL |
-| 5 | WS reconnect retrieves every missed event in order | Local server & compiled `dist` | **PASS** *(local)* | `tests/integration/wsReplayRace.test.ts` + `scripts/verify-live.ts` (`disconnectAtSeq=5`, received `[6,7,8]` with 0 gaps/dupes) |
-| 6 | Zero duplicate or missing sequence numbers | Local server & concurrent replay race | **PASS** *(local)* | Verified `since=3` while concurrently stepping `11..14`: exact `[4..14]` delivered |
-| 7 | 50 concurrent WS clients `< 1000ms` fan-out | Local compiled server | **PASS** *(local)* / **BLOCKED** *(live)* | Local `ws-load-50`: 50 clients, 3 seqs, 0 dupes, `fanoutSpreadMs`: min `1ms`, p50 `2ms`, p95 `2ms`, max `2ms`; `createdToReceiveMs` max `7ms`. Live Render run blocked until deployed. |
-| 8 | Restart and recovery preserve `seq` continuity | Local PGlite disk | **PASS** *(local)* | `tests/integration/restartRecovery.test.ts`: shut down after `seq=8`, restarted against same DB dir, resumed `9..12` with 0 dupes/gaps; lock mutual exclusion & prediction settlement recovery verified |
-| 9 | 600-ball / 30-min AI commentary benchmark | Gemini API (`gemma-4-26b-a4b-it`, `gemma-4-31b-it`) | **PASS** *(quota-honest)* | Measured in `docs/ai-gate-report.json` (`1,805,190 ms` / 30m 05s): `234/600` AI (**39.0%**), `366/600` deterministic fallback (**61.0%**), `0` stale drops, `2` rate-limited, `2,198 ms` avg AI latency (`7.78` observed AI RPM), `31,808` input / `7,635` output tokens (`gemma-4-26b-a4b-it`: `212` ok / `292` fail; `gemma-4-31b-it`: `22` ok / `368` fail due to upstream `503 UNAVAILABLE` & `504 DEADLINE_EXCEEDED` spikes) |
+| 1 | Render deployment live + Docker `--no-cache` | `https://krikbuzz-live-0dki.onrender.com` & local Docker | **PASS** | Initial font fix deployed at `ee03bf1` (`HTTP 200` `/api/health`, `/api/matches` live). Clean local `docker build --no-cache` with Priority 2 UI + Priority 3 AI changes **PASS** in `61.4s` (`21/21` steps, 9 self-hosted `.woff2` bundled, zero Google Font downloads). Live Render redeploy triggered on merge to `main`. |
+| 2 | Supabase Free PostgreSQL connect + migrations | Supabase Free | **PASS** | Connected to `aws-0-ap-northeast-1.pooler.supabase.com:5432`, applied `001_init.sql` & `002_core_features.sql`, `EXPLAIN` confirmed `Index Only Scan using uq_balls_match_seq` (`930ms` cold ping) |
+| 3 | Simulator emits 1 ball every 3s | Live Render (`ee03bf1`) | **PASS** | Confirmed advancing `seq` every 3s (`#545..#549` in `gate:live`; `#604..#607` in live browser E2E) |
+| 4 | 2-hour live soak test | `https://krikbuzz-live-0dki.onrender.com` | **IN PROGRESS** | `scripts/soak-test.ts` started in background against `https://krikbuzz-live-0dki.onrender.com` (`docs/soak-report.json`); running continuously (15-min reconnect cycles + 10s health probes) |
+| 5 | WS reconnect retrieves every missed event in order | Live Render (`0dki`) | **PASS** | `npm run gate:live -- --http https://krikbuzz-live-0dki.onrender.com`: initial `[545, 546]`, disconnected 7s, replayed `[547, 548, 549]` with `0` gaps/dupes |
+| 6 | Zero duplicate or missing sequence numbers | Local + Live Render (`0dki`) | **PASS** | Verified in `tests/integration/wsReplayRace.test.ts` (`since=3` while stepping `11..14`: exact `[4..14]`) and live `gate:live` / `gate:ws50` (`0` dupes, `0` out-of-order) |
+| 7 | 50 concurrent WS clients `< 1000ms` fan-out | Live Render (`0dki`) | **PASS** | `npm run gate:ws50 -- --http https://krikbuzz-live-0dki.onrender.com`: `50/50` clients, `3` seqs, `0` dupes/`outOfOrder`, `fanoutSpreadMs`: min `3ms`, p50 `5ms`, p95 `14ms`, max `14ms`; `createdToReceiveMs`: min `373ms`, p50 `388ms`, p95 `417ms`, max `417ms` |
+| 8 | Restart and recovery preserve `seq` continuity | Local PGlite disk | **PASS** *(local)* | `tests/integration/restartRecovery.test.ts` + `predictionsChatAsk.test.ts` (`reconcilePendingSettlements`) |
+| 9a | 600-ball / 30-min AI commentary baseline | Gemini API (`gemma-4-26b-a4b-it`, `gemma-4-31b-it`) | **PASS** *(quota-honest)* | [`docs/ai-gate-report.json`](docs/ai-gate-report.json) (`18:37–19:07 IST`, `1,805,190 ms`): `234/600` AI (**39.0%**), `366/600` fallback (**61.0%**), `0` stale drops, `2` rate-limited, `2,198 ms` avg latency (`7.78` RPM), `31,808` in / `7,635` out tokens (`26b`: `212` ok / `292` fail; `31b`: `22` ok / `368` fail) |
+| 9b | 200-ball AI commentary post-optimization benchmark | Gemini API (`26b` prioritized + backoff retry + short prompt) | **PASS** *(quota-honest)* | [`docs/ai-gate-report-200.json`](docs/ai-gate-report-200.json) (`22:26–22:36 IST`, `603,591 ms`): `20/200` AI (**10.0%**), `180/200` fallback (**90.0%**), `0` stale drops, `4` rate-limited, `1,872 ms` avg latency, `1,253` in (`62.6` tokens/call) / `556` out tokens (`26b`: `20` ok / `108` fail; `31b`: `0` ok / `70` fail under heavy evening upstream `503 UNAVAILABLE` / `504 DEADLINE_EXCEEDED` load) |
 
 ---
 
-## Executed Local Automated Suite (Latest Run — Post-CodeRabbit Fixes)
+## Executed Verification Suites (Latest Run on Upgrade Branch)
 
 - **Command:** `npm run typecheck && npm run build && npm run build:web`
-  - `tsc --noEmit`: **PASS** (0 errors)
-  - `tsc` backend build: **PASS**
-  - Next.js 15.5.31 static export (`web/out`): **PASS** (`/` = `9.83 kB` / `116 kB` First Load JS, `/login` = `2.46 kB` / `109 kB`, `/signup` = `2.56 kB` / `109 kB`, zero lint/type errors)
+  - **PASS** (`0` TS errors, Next.js 15.5.31 static export `6/6` pages, `/` First Load JS `119 kB`)
 - **Command:** `npm test` (`vitest run`)
-  - **PASS:** `11/11` test files, `40/40` tests passed in `3.23s` across local PGlite + mock providers (covers unit engine, auth/roles/JWT, AI queue, Ask strict summary & player attribution guards, moderation idiom/URL-spam rules, prediction locking/10-3-0 scoring/settlement recovery, chat `(created_at, id)` pagination/empty-cursor handling, `409 SIMULATE_STEP_SKIPPED`, WS replay race & 50-client fan-out, restart recovery, and performance/security checks).
-- **Live Gemini API Verification (`gemini-3.5-flash-lite`):**
-  - Moderation benign & abusive tests: **PASS** (`m1` allowed `source: ai`; `m2` blocked `source: ai`)
-  - Ask grounding & refusal tests: **PASS** (`a1` grounded exact score `6 runs`; `a2` refused tournament prediction)
-- **Local Browser E2E Verification (`http://127.0.0.1:4095` against `dist/server/src/index.js` + `web/out`):**
-  - **PASS** *(pre-final CSS/CodeRabbit polish)*: Authenticated fan & admin flows, live WS updates, scorecard/predictions/leaderboard/chat/Ask tabs verified with `0` console errors and `0` 5xx responses across `1440×900` desktop and `390×844` mobile viewports (mobile 5-tab bar updated afterward to 5 equal grid columns in `web/src/app/globals.css`, rebuilt & re-checked).
-- **Command:** `npm run db:init` (Supabase Free PostgreSQL)
-  - **PASS** (`001_init.sql` + `002_core_features.sql` applied; `EXPLAIN` verified `Index Only Scan using uq_balls_match_seq`)
-- **Command:** `npm audit --omit=dev`
-  - **PASS** (`found 0 vulnerabilities`)
+  - **PASS:** `11/11` test files, `41/41` tests passed in `3.33s` (including adaptive health/backoff unit test in `tests/unit/aiQueue.test.ts`)
+- **Live Render Browser E2E (`https://krikbuzz-live-0dki.onrender.com`, Desktop `1440×900` + Mobile `390×844`):**
+  - **PASS:** Verified live WS score advance (`151/4` -> `160/4`), `/signup` (`201`), `/login` (`200`), prediction lock (`201`) + auto-scoring (`+3 pts`) & leaderboard update, moderated chat (`422` block on abuse, `201` on clean message), Ask grounded answer & weather refusal, Scorecard tables, `0` console errors, `0` 5xx errors; REST verified `POST /api/matches/demo/simulate` `401` (unauth) and `403` (fan) (`200` admin UI step/pause/resume tested locally + in integration tests; live Render admin login not run without Render's `ADMIN_PASSWORD`).
+- **Priority 2 Upgraded UI Local Browser E2E + Visual Screenshots (`http://127.0.0.1:4097`):**
+  - **PASS:** Verified Desktop `1440×900` (`0` overflow, Hero Scoreboard, Manhattan & Progression Worm SVGs, sticky mini-scorebar on scroll, `/signup`, Predictions, Chat `422`/`201`, Ask, Scorecard, `0` console/5xx errors) and Mobile `390×844` post-header-fix (`0` overflow, single-row header fitting `KRIKBUZZ LIVE` + `Live · #25` + `Sign Out` within `390px`, zero clipping across all 5 fixed bottom tabs `Live`, `Scorecard`, `Predict`, `Chat`, `Ask`, sticky mini-scorebar, `/login`, `0` console/5xx errors).
+- **Gemini `3.1-flash-lite` Check:**
+  - Verified `models/gemini-3.1-flash-lite` exists on API key (`878 ms` vs `4,445 ms` on `gemini-3.5-flash-lite`) and passes Chat Moderation + Ask Match phrasing.

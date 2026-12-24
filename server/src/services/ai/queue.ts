@@ -7,6 +7,8 @@ export interface QuotaQueueOptions {
   maxRpm: number;
   concurrency: number;
   maxQueueLength?: number;
+  retryBackoffMs?: number;
+  transientCooldownsMs?: number[];
 }
 
 export interface QuotaStats {
@@ -34,16 +36,23 @@ interface QueuedTask {
   onFallback: (reason: string) => Promise<void>;
 }
 
+const DEFAULT_TRANSIENT_COOLDOWNS_MS = [0, 2_500, 8_000, 20_000];
+const RECOVERY_DECAY_MS = 60_000;
+
 export class QuotaAwareAiQueue {
   private readonly models: string[];
   private readonly minIntervalMs: number;
   private readonly concurrency: number;
   private readonly maxQueueLength: number;
+  private readonly retryBackoffMs: number;
+  private readonly transientCooldownsMs: number[];
   private readonly queue: QueuedTask[] = [];
   private activeWorkers = 0;
   private modelCursor = 0;
   private nextSlotAt = 0;
   private modelCooldownUntil = new Map<string, number>();
+  private transientStreak = new Map<string, number>();
+  private lastFailureAt = new Map<string, number>();
   private stopped = false;
   private slotAbortResolvers = new Set<() => void>();
 
@@ -62,10 +71,13 @@ export class QuotaAwareAiQueue {
   };
 
   constructor(options: QuotaQueueOptions) {
-    this.models = options.models.length > 0 ? options.models : ['gemma-4-31b-it'];
+    this.models =
+      options.models.length > 0 ? options.models : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'];
     this.minIntervalMs = Math.max(50, Math.ceil(60_000 / Math.max(1, options.maxRpm)));
     this.concurrency = Math.max(1, options.concurrency);
     this.maxQueueLength = options.maxQueueLength ?? 60;
+    this.retryBackoffMs = options.retryBackoffMs ?? 1_500;
+    this.transientCooldownsMs = options.transientCooldownsMs ?? DEFAULT_TRANSIENT_COOLDOWNS_MS;
   }
 
   enqueue(task: QueuedTask): void {
@@ -87,17 +99,63 @@ export class QuotaAwareAiQueue {
     this.pump();
   }
 
-  private pickModel(now: number): string | null {
+  private getEffectiveStreak(model: string, now: number): number {
+    const streak = this.transientStreak.get(model) ?? 0;
+    if (streak === 0) return 0;
+    const failedAt = this.lastFailureAt.get(model) ?? 0;
+    if (now - failedAt > RECOVERY_DECAY_MS) {
+      const decayed = Math.floor(streak / 2);
+      this.transientStreak.set(model, decayed);
+      return decayed;
+    }
+    return streak;
+  }
+
+  private pickModel(now: number, preferDifferentFrom?: string): string | null {
+    const eligible: Array<{ model: string; idx: number; streak: number }> = [];
     for (let i = 0; i < this.models.length; i++) {
       const idx = (this.modelCursor + i) % this.models.length;
       const candidate = this.models[idx]!;
       const cooldownUntil = this.modelCooldownUntil.get(candidate) ?? 0;
       if (cooldownUntil <= now) {
-        this.modelCursor = (idx + 1) % this.models.length;
-        return candidate;
+        eligible.push({
+          model: candidate,
+          idx,
+          streak: this.getEffectiveStreak(candidate, now),
+        });
       }
     }
-    return null;
+
+    if (eligible.length === 0) return null;
+
+    // Prefer healthiest models (lowest recent transient failure streak), rotating cleanly among ties
+    eligible.sort((a, b) => a.streak - b.streak);
+
+    let chosen = eligible[0]!;
+    if (preferDifferentFrom && chosen.model === preferDifferentFrom) {
+      const healthyAlt = eligible.find(
+        (e) => e.model !== preferDifferentFrom && e.streak <= chosen.streak + 1
+      );
+      if (healthyAlt) {
+        chosen = healthyAlt;
+      }
+    }
+
+    this.modelCursor = (chosen.idx + 1) % this.models.length;
+    return chosen.model;
+  }
+
+  private async sleepCancellable(ms: number): Promise<void> {
+    if (ms <= 0 || this.stopped) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.slotAbortResolvers.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.slotAbortResolvers.add(done);
+    });
   }
 
   private async reserveRateSlot(): Promise<void> {
@@ -105,17 +163,48 @@ export class QuotaAwareAiQueue {
     const target = Math.max(now, this.nextSlotAt);
     this.nextSlotAt = target + this.minIntervalMs;
     const waitMs = target - now;
-    if (waitMs > 0 && !this.stopped) {
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          clearTimeout(timer);
-          this.slotAbortResolvers.delete(done);
-          resolve();
-        };
-        const timer = setTimeout(done, waitMs);
-        this.slotAbortResolvers.add(done);
-      });
+    if (waitMs > 0) {
+      await this.sleepCancellable(waitMs);
     }
+  }
+
+  private recordFailure(model: string, err: unknown): 'rate_limit' | 'transient' | 'other' {
+    this.stats.perModelFailure[model] = (this.stats.perModelFailure[model] ?? 0) + 1;
+    const message = err instanceof Error ? err.message : String(err);
+    const now = Date.now();
+
+    if (/429|quota|rate.?limit|resource_exhausted/i.test(message)) {
+      this.stats.rateLimitedCount += 1;
+      this.modelCooldownUntil.set(model, now + 60_000);
+      return 'rate_limit';
+    }
+
+    if (/503|504|unavailable|deadline_exceeded|timeout/i.test(message)) {
+      const nextStreak = this.getEffectiveStreak(model, now) + 1;
+      this.transientStreak.set(model, nextStreak);
+      this.lastFailureAt.set(model, now);
+      const cooldownIdx = Math.min(this.transientCooldownsMs.length - 1, nextStreak - 1);
+      const cooldownMs = this.transientCooldownsMs[cooldownIdx] ?? 0;
+      if (cooldownMs > 0) {
+        this.modelCooldownUntil.set(model, now + cooldownMs);
+      }
+      return 'transient';
+    }
+
+    return 'other';
+  }
+
+  private recordSuccess(
+    model: string,
+    metrics: { inputTokens: number; outputTokens: number; latencyMs: number }
+  ): void {
+    this.transientStreak.set(model, 0);
+    this.modelCooldownUntil.delete(model);
+    this.stats.completedAi += 1;
+    this.stats.totalInputTokens += metrics.inputTokens;
+    this.stats.totalOutputTokens += metrics.outputTokens;
+    this.stats.totalLatencyMs += metrics.latencyMs;
+    this.stats.perModelSuccess[model] = (this.stats.perModelSuccess[model] ?? 0) + 1;
   }
 
   private pump(): void {
@@ -129,6 +218,18 @@ export class QuotaAwareAiQueue {
     }
   }
 
+  private getEarliestCooldownMs(now: number): number | null {
+    let earliest: number | null = null;
+    for (const m of this.models) {
+      const until = this.modelCooldownUntil.get(m) ?? 0;
+      const rem = Math.max(0, until - now);
+      if (earliest === null || rem < earliest) {
+        earliest = rem;
+      }
+    }
+    return earliest;
+  }
+
   private async executeTask(task: QueuedTask): Promise<void> {
     if (task.isStale?.()) {
       this.stats.droppedStale += 1;
@@ -137,7 +238,16 @@ export class QuotaAwareAiQueue {
       return;
     }
 
-    const model = this.pickModel(Date.now());
+    let model = this.pickModel(Date.now());
+    if (!model) {
+      const waitMs = this.getEarliestCooldownMs(Date.now());
+      if (waitMs !== null && waitMs > 0 && waitMs <= 10_000) {
+        await this.sleepCancellable(waitMs + 50);
+        if (!this.stopped && !task.isStale?.()) {
+          model = this.pickModel(Date.now());
+        }
+      }
+    }
     if (!model) {
       this.stats.fallbackUsed += 1;
       await task.onFallback('all_models_cooling_down');
@@ -154,43 +264,43 @@ export class QuotaAwareAiQueue {
 
     try {
       const metrics = await task.run(model);
-      this.stats.completedAi += 1;
-      this.stats.totalInputTokens += metrics.inputTokens;
-      this.stats.totalOutputTokens += metrics.outputTokens;
-      this.stats.totalLatencyMs += metrics.latencyMs;
-      this.stats.perModelSuccess[model] = (this.stats.perModelSuccess[model] ?? 0) + 1;
+      this.recordSuccess(model, metrics);
     } catch (err) {
-      this.stats.perModelFailure[model] = (this.stats.perModelFailure[model] ?? 0) + 1;
-      const message = err instanceof Error ? err.message : String(err);
-      if (/429|quota|rate.?limit|resource_exhausted/i.test(message)) {
-        this.stats.rateLimitedCount += 1;
-        this.modelCooldownUntil.set(model, Date.now() + 60_000);
-      } else if (/503|504|unavailable|deadline_exceeded/i.test(message)) {
-        this.modelCooldownUntil.set(model, Date.now() + 2_000);
+      const failureKind = this.recordFailure(model, err);
+
+      // For transient 503/504 spikes, wait a jittered backoff before retrying asynchronously
+      if (failureKind === 'transient' && this.retryBackoffMs > 0) {
+        const jitter = Math.floor(Math.random() * Math.min(600, this.retryBackoffMs * 0.5));
+        await this.sleepCancellable(this.retryBackoffMs + jitter);
       }
 
-      // Single retry on an alternate model if available and not stale
-      const retryModel = this.pickModel(Date.now());
-      if (retryModel && !task.isStale?.() && !this.stopped) {
+      if (this.stopped || task.isStale?.()) {
+        this.stats.droppedStale += 1;
+        this.stats.fallbackUsed += 1;
+        await task.onFallback('stale_before_retry');
+        return;
+      }
+
+      // Pick healthiest available model (fallback immediately to alternate on 429; avoid dead models on transient retry)
+      let retryModel = this.pickModel(Date.now(), model);
+      if (!retryModel && failureKind === 'transient' && this.models.includes(model)) {
+        retryModel = model;
+      }
+
+      if (retryModel && !this.stopped && !task.isStale?.()) {
+        await this.reserveRateSlot();
+        if (this.stopped || task.isStale?.()) {
+          this.stats.droppedStale += 1;
+          this.stats.fallbackUsed += 1;
+          await task.onFallback('stale_after_retry_wait');
+          return;
+        }
         try {
           const retryMetrics = await task.run(retryModel);
-          this.stats.completedAi += 1;
-          this.stats.totalInputTokens += retryMetrics.inputTokens;
-          this.stats.totalOutputTokens += retryMetrics.outputTokens;
-          this.stats.totalLatencyMs += retryMetrics.latencyMs;
-          this.stats.perModelSuccess[retryModel] =
-            (this.stats.perModelSuccess[retryModel] ?? 0) + 1;
+          this.recordSuccess(retryModel, retryMetrics);
           return;
         } catch (retryErr) {
-          this.stats.perModelFailure[retryModel] =
-            (this.stats.perModelFailure[retryModel] ?? 0) + 1;
-          const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
-          if (/429|quota|rate.?limit|resource_exhausted/i.test(retryMsg)) {
-            this.stats.rateLimitedCount += 1;
-            this.modelCooldownUntil.set(retryModel, Date.now() + 60_000);
-          } else if (/503|504|unavailable|deadline_exceeded/i.test(retryMsg)) {
-            this.modelCooldownUntil.set(retryModel, Date.now() + 2_000);
-          }
+          this.recordFailure(retryModel, retryErr);
         }
       }
 
