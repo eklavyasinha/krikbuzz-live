@@ -87,9 +87,9 @@ export async function startServer(
   const moderationService = new ChatModerationService(
     moderationProvider,
     env.AI_MODERATION_MODEL,
-    2500
+    4000
   );
-  const askService = new AskMatchService(askProvider, env.AI_ASK_MODEL, 3000);
+  const askService = new AskMatchService(askProvider, env.AI_ASK_MODEL, 4500);
   const retentionService = new RetentionService(db);
 
   let simulatorRef: MatchSimulatorRunner | null = null;

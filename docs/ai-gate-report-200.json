@@ -1,0 +1,30 @@
+{
+  "status": "PASS",
+  "mode": "live-gemini",
+  "models": [
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it"
+  ],
+  "configuredMaxRpm": 28,
+  "targetBalls": 200,
+  "elapsedMs": 603591,
+  "completedAi": 20,
+  "fallbackUsed": 180,
+  "droppedStale": 0,
+  "rateLimitedCount": 4,
+  "aiCoverageRatio": 0.1,
+  "fallbackRatio": 0.9,
+  "avgLatencyMs": 1872,
+  "observedAiRpm": 1.99,
+  "totalInputTokens": 1253,
+  "totalOutputTokens": 556,
+  "perModelSuccess": {
+    "gemma-4-26b-a4b-it": 20
+  },
+  "perModelFailure": {
+    "gemma-4-31b-it": 70,
+    "gemma-4-26b-a4b-it": 108
+  },
+  "projectedDailyBalls": 28800,
+  "projectedDailyAiCallsAtMeasuredCoverage": 2880
+}

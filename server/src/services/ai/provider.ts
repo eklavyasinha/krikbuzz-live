@@ -29,19 +29,29 @@ export interface AiProvider {
 export class GeminiAiProvider implements AiProvider {
   readonly name = 'gemini';
   private readonly apiKey: string;
+  private readonly clientsByTimeout = new Map<number, GoogleGenAI>();
 
   constructor(apiKey: string) {
     this.apiKey = apiKey;
+  }
+
+  private getClient(serverTimeoutMs: number): GoogleGenAI {
+    let client = this.clientsByTimeout.get(serverTimeoutMs);
+    if (!client) {
+      client = new GoogleGenAI({
+        apiKey: this.apiKey,
+        httpOptions: { timeout: serverTimeoutMs },
+      });
+      this.clientsByTimeout.set(serverTimeoutMs, client);
+    }
+    return client;
   }
 
   async generateText(req: AiGenerationRequest): Promise<AiGenerationResult> {
     const started = Date.now();
     // Gemini API enforces a minimum 10,000ms X-Server-Timeout header; keep httpOptions.timeout >= 10s
     const serverTimeoutMs = Math.max(10_000, req.timeoutMs);
-    const client = new GoogleGenAI({
-      apiKey: this.apiKey,
-      httpOptions: { timeout: serverTimeoutMs },
-    });
+    const client = this.getClient(serverTimeoutMs);
 
     const runWithClientTimeout = async <T>(promise: Promise<T>): Promise<T> => {
       if (req.timeoutMs >= serverTimeoutMs) {
@@ -68,7 +78,7 @@ export class GeminiAiProvider implements AiProvider {
             contents: req.prompt,
             config: {
               systemInstruction: req.systemInstruction,
-              maxOutputTokens: Math.max(120, req.maxOutputTokens),
+              maxOutputTokens: Math.max(96, req.maxOutputTokens),
               temperature: req.temperature ?? 0.3,
               thinkingConfig: {
                 thinkingLevel: ThinkingLevel.MINIMAL,
