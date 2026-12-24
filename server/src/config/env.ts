@@ -1,0 +1,86 @@
+import { config as loadDotenv } from 'dotenv';
+import { z } from 'zod';
+
+loadDotenv();
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(0).max(65535).default(4000),
+  CORS_ORIGIN: z.string().default('http://localhost:3000'),
+  APP_BASE_URL: z.string().default('http://localhost:4000'),
+  DATABASE_URL: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  DB_DRIVER: z.enum(['auto', 'postgres', 'pglite']).default('auto'),
+  PGLITE_DATA_DIR: z.string().optional(),
+  SIMULATOR_TICK_MS: z.coerce.number().int().min(100).max(3000).default(3000),
+  SIMULATOR_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
+  JWT_SECRET: z.string().optional(),
+  JWT_EXPIRES_IN: z.string().default('7d'),
+  ADMIN_EMAIL: z.string().email().optional(),
+  ADMIN_PASSWORD: z.string().optional(),
+  ADMIN_NAME: z.string().default('Match Admin'),
+  DEMO_FAN_EMAIL: z.string().email().optional(),
+  DEMO_FAN_PASSWORD: z.string().optional(),
+  DEMO_FAN_NAME: z.string().default('Demo Fan'),
+  AI_COMMENTARY_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
+  AI_COMMENTARY_MODELS: z.string().default('gemma-4-31b-it,gemma-4-26b-a4b-it'),
+  AI_MODERATION_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
+  AI_MODERATION_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  AI_ASK_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
+  AI_ASK_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  AI_COMMENTARY_RPM: z.coerce.number().int().min(1).max(1000).default(15),
+  AI_COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+  AI_COMMENTARY_TIMEOUT_MS: z.coerce.number().int().min(500).max(15000).default(4000),
+  GEMINI_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  GROQ_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  OPENROUTER_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+});
+
+export type AppEnv = z.infer<typeof envSchema> & {
+  resolvedDbDriver: 'postgres' | 'pglite';
+  commentaryModelList: string[];
+};
+
+export function loadEnv(overrides?: Partial<Record<string, string | undefined>>): AppEnv {
+  const merged = overrides ? { ...process.env, ...overrides } : process.env;
+  const parsed = envSchema.safeParse(merged);
+
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid environment configuration: ${details}`);
+  }
+
+  const data = parsed.data;
+  const resolvedDbDriver: 'postgres' | 'pglite' =
+    data.DB_DRIVER === 'postgres'
+      ? 'postgres'
+      : data.DB_DRIVER === 'pglite'
+        ? 'pglite'
+        : data.DATABASE_URL
+          ? 'postgres'
+          : 'pglite';
+
+  if (data.NODE_ENV === 'production' && resolvedDbDriver !== 'postgres') {
+    throw new Error(
+      'DATABASE_URL is required in production (local PGlite fallback is disabled in production).'
+    );
+  }
+
+  if (resolvedDbDriver === 'postgres' && !data.DATABASE_URL) {
+    throw new Error('DB_DRIVER=postgres requires DATABASE_URL to be set.');
+  }
+
+  const commentaryModelList = data.AI_COMMENTARY_MODELS.split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+  return {
+    ...data,
+    resolvedDbDriver,
+    commentaryModelList: commentaryModelList.length > 0 ? commentaryModelList : ['gemma-4-31b-it'],
+  };
+}

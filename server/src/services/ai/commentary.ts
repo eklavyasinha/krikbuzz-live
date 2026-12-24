@@ -1,0 +1,184 @@
+import type { BallRepository } from '../../repositories/ballRepo.js';
+import type { BallEvent } from '../../types/match.js';
+import type { MatchWsHub } from '../../ws/hub.js';
+import { createLogger } from '../../utils/logger.js';
+import type { AiProvider } from './provider.js';
+import { QuotaAwareAiQueue } from './queue.js';
+
+const log = createLogger('ai:commentary');
+
+export function buildFallbackCommentary(ball: BallEvent): string {
+  const scoreLabel = `${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs})`;
+  if (ball.wicket.isWicket) {
+    const how = ball.wicket.type ? ` (${ball.wicket.type})` : '';
+    return `WICKET! ${ball.bowler} dismisses ${ball.wicket.playerOut ?? ball.batter}${how}. ${scoreLabel}.`;
+  }
+  if (ball.extras.type === 'wide') {
+    return `Wide called against ${ball.bowler}, +${ball.totalRuns} extra to ${ball.battingTeam}. ${scoreLabel}.`;
+  }
+  if (ball.extras.type === 'no_ball') {
+    return `No-ball from ${ball.bowler}, ${ball.totalRuns} run(s) added. ${scoreLabel}.`;
+  }
+  if (ball.runsOffBat === 6) {
+    return `SIX! ${ball.batter} launches ${ball.bowler} over the rope! ${scoreLabel}.`;
+  }
+  if (ball.runsOffBat === 4) {
+    return `FOUR! ${ball.batter} pierces the field off ${ball.bowler}. ${scoreLabel}.`;
+  }
+  if (ball.totalRuns === 0) {
+    return `Dot ball — ${ball.bowler} keeps ${ball.batter} quiet. ${scoreLabel}.`;
+  }
+  const plural = ball.totalRuns === 1 ? 'run' : 'runs';
+  return `${ball.batter} collects ${ball.totalRuns} ${plural} off ${ball.bowler}. ${scoreLabel}.`;
+}
+
+export function validateCommentaryOutput(raw: string, ball: BallEvent): string | null {
+  const singleLine = raw.replace(/\s+/g, ' ').trim();
+  if (!singleLine || singleLine.length > 200) {
+    return null;
+  }
+
+  // Spot-check that any explicit run/score pattern does not contradict the authoritative ball facts
+  const scoreMatch = singleLine.match(/\b(\d{1,3})\/(\d{1,2})\b/);
+  if (scoreMatch) {
+    const mentionedRuns = Number(scoreMatch[1]);
+    const mentionedWickets = Number(scoreMatch[2]);
+    if (mentionedRuns !== ball.scoreAfter.runs || mentionedWickets !== ball.scoreAfter.wickets) {
+      return null;
+    }
+  }
+
+  if (ball.wicket.isWicket && /\b(six|four)\b/i.test(singleLine)) {
+    return null;
+  }
+
+  if (!ball.wicket.isWicket && /\bwicket\b|\bout!\b/i.test(singleLine)) {
+    return null;
+  }
+
+  return singleLine;
+}
+
+export function buildCommentaryPrompt(ball: BallEvent): string {
+  return JSON.stringify({
+    innings: ball.innings,
+    overBall: `${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : ' (extra)'}`,
+    battingTeam: ball.battingTeam,
+    batter: ball.batter,
+    bowler: ball.bowler,
+    runsOffBat: ball.runsOffBat,
+    extras: ball.extras,
+    totalRuns: ball.totalRuns,
+    wicket: ball.wicket,
+    scoreAfter: `${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} in ${ball.scoreAfter.overs} overs`,
+  });
+}
+
+const COMMENTARY_SYSTEM_INSTRUCTION =
+  'You are a concise cricket radio commentator. Write ONE crisp commentary sentence (max 160 chars) strictly from the provided JSON delivery facts. Do not invent player stats, match history, or numbers not in the JSON.';
+
+export interface CommentaryServiceOptions {
+  models: string[];
+  maxRpm: number;
+  concurrency: number;
+  timeoutMs: number;
+  getLatestSeq?: (matchId: string) => number;
+}
+
+export class CommentaryService {
+  readonly queue: QuotaAwareAiQueue;
+
+  constructor(
+    private readonly provider: AiProvider | null,
+    private readonly ballRepo: BallRepository,
+    private readonly wsHub: MatchWsHub | null,
+    private readonly options: CommentaryServiceOptions
+  ) {
+    this.queue = new QuotaAwareAiQueue({
+      models: options.models,
+      maxRpm: options.maxRpm,
+      concurrency: options.concurrency,
+    });
+  }
+
+  enqueueForBall(ball: BallEvent): void {
+    if (!this.provider) {
+      // No AI provider configured: persist grounded deterministic template immediately
+      void this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback');
+      return;
+    }
+
+    this.queue.enqueue({
+      id: `${ball.matchId}:${ball.seq}`,
+      isStale: () => {
+        if (!this.options.getLatestSeq) return false;
+        // Drop AI generation if ball is > 12 balls (> 2 overs) behind live edge
+        return this.options.getLatestSeq(ball.matchId) - ball.seq > 12;
+      },
+      run: async (model) => {
+        const res = await this.provider!.generateText({
+          model,
+          systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
+          prompt: buildCommentaryPrompt(ball),
+          maxOutputTokens: 80,
+          temperature: 0.4,
+          timeoutMs: this.options.timeoutMs,
+        });
+
+        const validated = validateCommentaryOutput(res.text, ball);
+        if (!validated) {
+          throw new Error('Generated commentary failed factual validation');
+        }
+
+        await this.persistAndBroadcast(ball, validated, 'ai');
+        return {
+          inputTokens: res.inputTokens,
+          outputTokens: res.outputTokens,
+          latencyMs: res.latencyMs,
+        };
+      },
+      onFallback: async (reason) => {
+        log.debug('Using deterministic fallback commentary', {
+          matchId: ball.matchId,
+          seq: ball.seq,
+          reason,
+        });
+        await this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback');
+      },
+    });
+  }
+
+  private async persistAndBroadcast(
+    ball: BallEvent,
+    commentary: string,
+    source: 'ai' | 'fallback'
+  ): Promise<void> {
+    try {
+      const updated = await this.ballRepo.updateCommentary(
+        ball.matchId,
+        ball.seq,
+        commentary,
+        source
+      );
+      if (updated && this.wsHub) {
+        this.wsHub.broadcast(ball.matchId, {
+          type: 'commentary',
+          matchId: ball.matchId,
+          seq: ball.seq,
+          commentary,
+          commentarySource: source,
+        });
+      }
+    } catch (err) {
+      log.error('Failed to persist/broadcast commentary', {
+        matchId: ball.matchId,
+        seq: ball.seq,
+        err,
+      });
+    }
+  }
+
+  async stop(): Promise<void> {
+    await this.queue.drainAndStop();
+  }
+}

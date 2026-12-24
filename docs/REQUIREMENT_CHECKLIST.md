@@ -1,0 +1,104 @@
+# Krikbuzz Live — Live Requirement Checklist
+
+Status values: `[ ]` pending · `[~]` in progress · `[x]` implemented & locally tested · `[LIVE]` verified on live deployed URL.  
+Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[PREFERENCE]` design/perf direction.
+
+---
+
+## Phase 0 / Gate — Setup & §25 Feasibility Gate
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| G-01 | [BRIEF] | Fresh public GitHub repo created after 2026-12-21 00:00 IST, commits across days, no secrets | `.git`, `.gitignore`, `.env.example`, GitHub remote | `git log`, secret scan (`gitleaks`/regex), incognito URL check | [~] |
+| G-02 | [EXTENSION] | Hosting decision & skeleton deployed (health + WS echo + DB tick) + 2h soak test + 50-client WS test + restart recovery | `server/src/index.ts`, `Dockerfile`, `render.yaml`, `server/db/migrations/001_init.sql` | Local Vitest + `ws-load-50` + `verify-live` PASS; live Render deploy & 2h soak BLOCKED on external setup | [~] |
+| G-03 | [EXTENSION] | AI quota audit & 30-min (600-ball) commentary gate benchmark | `server/src/services/ai/*`, `scripts/gate-ai-benchmark.ts` | Mock harness PASS; live Gemini/Gemma benchmark BLOCKED on `GEMINI_API_KEY` | [~] |
+| G-04 | [BRIEF] | Requirement → file → test mapping maintained live; decision log + AI usage log | `docs/REQUIREMENT_CHECKLIST.md`, `docs/DECISION_LOG.md`, `docs/AI_USAGE_LOG.md` | Updated every phase | [x] |
+
+## Phase 2 — Database, Auth & Roles (M1 — 10 pts)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M1-01 | [BRIEF] | `GET /api/health` → `{ "status": "ok" }` (fast, no LLM dependency) | `server/src/routes/health.ts` | `tests/integration/healthAndBalls.test.ts` (PASS locally) | [x] |
+| M1-02 | [EXTENSION] | Postgres schema (`users`, `matches`, `balls`, `predictions`, `chat_messages`, `simulator_lock`, `innings_summaries`) + unique constraints + indexes | `server/db/migrations/*.sql`, `server/src/db/migrate.ts` | `tests/db/schema.test.ts`, `EXPLAIN ANALYZE` check | [ ] |
+| M1-03 | [BRIEF] | `POST /api/auth/signup` `{email,password,name}` → 201 `{token, user}` role=`fan` | `server/src/routes/auth.ts`, `server/src/services/authService.ts` | `tests/contract/auth.test.ts` (400/409/201 + role ignore) | [ ] |
+| M1-04 | [BRIEF] | `POST /api/auth/login` `{email,password}` → 200 `{token, user}` / 401 generic error | `server/src/routes/auth.ts`, `server/src/services/authService.ts` | `tests/contract/auth.test.ts` (200/401) | [ ] |
+| M1-05 | [BRIEF] | Bearer token verification (expiry, signature), bcrypt/argon2 password hashing, server-side role enforcement | `server/src/middleware/auth.ts`, `server/src/utils/password.ts` | `tests/unit/auth.test.ts`, `tests/contract/auth.test.ts` | [ ] |
+| M1-06 | [EXTENSION] | Idempotent startup seed for admin (`ADMIN_EMAIL`/`ADMIN_PASSWORD`) and optional demo fan (`DEMO_FAN_*`) | `server/src/db/seed.ts` | `tests/integration/seed.test.ts` + live login check | [ ] |
+| M1-07 | [EXTENSION] | Standard `{error:{code,message}}` error handler, 16 KB JSON body limit, coarse auth IP rate limit | `server/src/middleware/errorHandler.ts`, `server/src/middleware/rateLimit.ts` | `tests/contract/errors.test.ts` | [ ] |
+
+## Phase 3 — Simulator, Match Engine & Scoreboard (M2 — 12 pts)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M2-01 | [BRIEF] | Always-live `demo` match, ≥1 ball every 3s, loops forever, T20 20 overs/innings, 11 fictional players/team | `server/src/simulator/teams.ts`, `server/src/simulator/engine.ts` | `tests/unit/simulator.test.ts` | [ ] |
+| M2-02 | [BRIEF] | Dot, 1, 2, 3, 4, 6, wickets, wides, no-balls; overs from legal balls only; strike & bowler rotation | `server/src/simulator/engine.ts`, `server/src/simulator/probability.ts` | `tests/unit/simulator.test.ts` (over math, extras, 4-over max, chase end) | [ ] |
+| M2-03 | [EXTENSION] | Monotonic `seq` across cycles (never resets), `cycle` counter, innings break pause (10s), auto cycle restart | `server/src/simulator/runner.ts`, `server/src/repositories/ballRepo.ts` | `tests/integration/simulatorLifecycle.test.ts` | [ ] |
+| M2-04 | [EXTENSION] | DB advisory lock / leader row preventing duplicate generation; restart recovery from persisted balls; drift-corrected 3s timer | `server/src/simulator/runner.ts`, `server/src/repositories/lockRepo.ts` | `tests/integration/restartRecovery.test.ts` | [ ] |
+| M2-05 | [BRIEF] | `GET /api/matches` returning derived live match summary (never hardcoded) | `server/src/routes/matches.ts`, `server/src/repositories/matchRepo.ts` | `tests/contract/matches.test.ts` | [ ] |
+| M2-06 | [BRIEF] | `GET /api/matches/:id/balls?since=<seq>` returning `{balls, lastSeq, hasMore}` capped at 500 | `server/src/routes/matches.ts`, `server/src/repositories/ballRepo.ts` | `tests/contract/balls.test.ts` (paging, `since=0`, invalid `since` 400, 404) | [ ] |
+| M2-07 | [BRIEF] | `POST /api/matches/:id/simulate` admin-only (`403` for fan, `401` anon; `start`/`pause`/`resume`/`step`) | `server/src/routes/simulate.ts` | `tests/contract/simulate.test.ts` | [ ] |
+| M2-08 | [EXTENSION] | Ball retention / pruning policy keeping current + previous cycle & replay horizon until 2027-01-31 | `server/src/services/retention.ts` | `tests/integration/retention.test.ts` | [ ] |
+
+## Phase 4 — WebSocket Hub & Reconnect Replay (M3 — 20 pts)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M3-01 | [BRIEF] | `WS /ws?matchId=<id>&since=<seq>` broadcasting `"type":"ball"` with increasing `seq` to all clients < 1s | `server/src/ws/hub.ts` | `tests/realtime/fanout50.test.ts` (local + LIVE URL) | [ ] |
+| M3-02 | [EXTENSION] | Replay + live buffer race elimination (register replaying, page DB replay, flush buffered `seq > lastReplayed`, dedupe) | `server/src/ws/hub.ts` | `tests/realtime/replayRace.test.ts` | [ ] |
+| M3-03 | [EXTENSION] | Match isolation (`4404` unknown match, `4400` bad `since`), 30s heartbeat ping/pong, backpressure slow-client drop, clean disconnect | `server/src/ws/hub.ts` | `tests/realtime/protocol.test.ts` | [ ] |
+| M3-04 | [EXTENSION] | Client WS manager: exponential backoff + jitter (1s–30s), `since=lastProcessedSeq`, client dedupe, REST gap recovery, visible reconnecting state | `web/src/hooks/useMatchSocket.ts` | `tests/e2e/reconnect.spec.ts` | [ ] |
+
+## Phase 5 — Predictions & Leaderboard (M4 — 15 pts)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M4-01 | [BRIEF] | `POST /api/matches/:id/predictions` `{innings, over, bucket}` (`0-5`/`6-10`/`11+`); next-over-only; server lock at first ball (`409`); unique per over (`409`) | `server/src/routes/predictions.ts`, `server/src/services/predictionService.ts` | `tests/contract/predictions.test.ts` | [ ] |
+| M4-02 | [BRIEF] | Idempotent transactional over-end scoring (10 exact, 3 adjacent, 0 miss; incomplete final over scored; never-started `void`) + WS `prediction_result` | `server/src/services/predictionService.ts`, `server/src/repositories/predictionRepo.ts` | `tests/integration/predictionScoring.test.ts` | [ ] |
+| M4-03 | [BRIEF] | `GET /api/matches/:id/leaderboard` (current cycle, points desc, exactCount desc, earliest reached points, name; top 100 REST / top 20 WS) | `server/src/routes/predictions.ts`, `server/src/repositories/predictionRepo.ts` | `tests/contract/leaderboard.test.ts` | [ ] |
+
+## Phase 6 — Fan Chat & Moderation (M5 — 10 pts)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M5-01 | [BRIEF] | `POST /api/matches/:id/chat` `{text}` (1–500 chars, auth, rate limit 5 msgs / 10s → `429` + `Retry-After`) | `server/src/routes/chat.ts`, `server/src/middleware/rateLimit.ts` | `tests/contract/chat.test.ts` | [ ] |
+| M5-02 | [BRIEF] | Pre-accept AI moderation (`422` abusive not stored/broadcast) + local pre-filter + 2.5s LLM timeout fallback (`moderation:"fallback"`) | `server/src/services/ai/moderation.ts` | `tests/unit/moderation.test.ts`, `tests/contract/chat.test.ts` | [ ] |
+| M5-03 | [EXTENSION] | `GET /api/matches/:id/chat?limit=&before=` persisted chat history surviving page refresh + WS `chat` broadcast | `server/src/routes/chat.ts`, `server/src/repositories/chatRepo.ts` | `tests/contract/chat.test.ts`, `tests/e2e/chat.spec.ts` | [ ] |
+
+## Phase 7 — AI Commentary & Ask the Match (M6 — 18 pts)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M6-01 | [BRIEF] | Async per-ball AI commentary keyed by `seq`, never blocks live feed, facts-only prompt, single-line <=200 chars + numeric check | `server/src/services/ai/commentary.ts`, `server/src/services/ai/provider.ts` | `tests/unit/commentary.test.ts`, `tests/integration/commentary.test.ts` | [ ] |
+| M6-02 | [EXTENSION] | 4s timeout + 1 retry + templated deterministic fallback (`commentary_source: "ai" | "fallback"`), stale drop >2 overs, quota-safe worker pool | `server/src/services/ai/commentary.ts` | `tests/unit/commentary.test.ts` | [ ] |
+| M6-03 | [BRIEF] | `POST /api/matches/:id/ask` `{question}` → `200 {answer}` grounded in DB facts, numeric validation, `200` refusal on unanswerable/adversarial, 10/min rate limit | `server/src/routes/ask.ts`, `server/src/services/ai/ask.ts` | `tests/contract/ask.test.ts`, `tests/unit/askGrounding.test.ts` | [ ] |
+| M6-04 | [EXTENSION] | Env-configurable AI provider abstraction + provider/latency/failure telemetry logging | `server/src/services/ai/provider.ts` | `tests/unit/aiProvider.test.ts` | [ ] |
+
+## Phase 8 — Frontend Match Centre, Design System & A11y (M7 + Preferences)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| M7-01 | [BRIEF] | Live scoreboard (score, wickets, overs, RR, RRR, batters, bowler, recent balls, connection state) + ball-by-ball feed | `web/src/components/Scoreboard.tsx`, `web/src/components/BallFeed.tsx` | `tests/e2e/matchCentre.spec.ts` | [ ] |
+| M7-02 | [BRIEF] | Full scorecard tab (batting/bowling tables, fall of wickets, extras, run-rate/momentum chart) | `web/src/components/Scorecard.tsx` | `tests/e2e/matchCentre.spec.ts` | [ ] |
+| M7-03 | [BRIEF] | Predictions + Leaderboard UI (open/locked/scored states, user prediction & points, optimistic submit + 409 rollback) | `web/src/components/PredictionsPanel.tsx`, `web/src/components/Leaderboard.tsx` | `tests/e2e/predictions.spec.ts` | [ ] |
+| M7-04 | [BRIEF] | Fan Chat UI (optimistic send, 422/429 rollback & error banner, persisted history) + Ask the Match UI + Admin Simulate panel | `web/src/components/ChatPanel.tsx`, `web/src/components/AskPanel.tsx`, `web/src/components/AdminControls.tsx` | `tests/e2e/chatAndAsk.spec.ts` | [ ] |
+| M7-05 | [BRIEF] | Auth pages (`/login`, `/signup`) + loading skeletons, empty states, error states with retry | `web/src/app/login/page.tsx`, `web/src/app/signup/page.tsx` | `tests/e2e/auth.spec.ts` | [ ] |
+| M7-06 | [PREFERENCE] | Dark navy `#101820` / lime `#B7E36A` palette, condensed sports score font + Inter + tabular numerals, zero anti-patterns/ads, 17 principles, OG/Twitter SEO meta | `web/src/app/layout.tsx`, `web/src/app/globals.css`, `web/public/og-card.png` | Visual + DOM + Lighthouse/Playwright audit | [ ] |
+| M7-07 | [BRIEF] | Responsive 390×844 / 768×1024 / 1440×900 (no horizontal scroll), keyboard focus rings, ARIA polite live announcements, `prefers-reduced-motion` | `web/src/styles/*`, `web/src/components/*` | `tests/e2e/a11yResponsive.spec.ts` | [ ] |
+
+## Phase 9–11 — Performance, Security, CodeRabbit, Tests & Docs
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| P-01 | [PREFERENCE] | 5 performance checks: zero N+1 (proven via query logs), indexed hot queries (`EXPLAIN`), cached static metadata, lazy images, optimistic UI | `server/src/db/queryLogger.ts`, `docs/PERFORMANCE.md` | Query count test + bundle size + CLS + latency report | [ ] |
+| S-01 | [EXTENSION] | Security review: auth, roles, SQLi, XSS, CORS, rate limits, secrets scan across code & git history, `npm audit` | `docs/SECURITY_REVIEW.md` | Security tests + `npm audit` + git secrets scan | [ ] |
+| CR-01 | [BRIEF] | CodeRabbit review executed & findings addressed honestly | `docs/CODERABBIT_REVIEW.md` | CodeRabbit review report & follow-up tests | [ ] |
+| D-01 | [BRIEF] | Complete `README.md`, `ARCHITECTURE.md` (with 100k scaling + actual numbers), module walkthrough notes, 3-line <=600 char submission text | `README.md`, `ARCHITECTURE.md`, `docs/WALKTHROUGH_NOTES.md` | Verified against live URL & actual codebase | [ ] |
+
+## Phase 12 — P4 Good-to-Have & Bonus (ONLY after M1–M7 verified LIVE)
+
+| ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
+|---|---|---|---|---|---|
+| G2-01 | [BRIEF] | AI innings summary (exactly 3 grounded highlights, `innings_summary` WS + persisted + fallback) | `server/src/services/ai/inningsSummary.ts` | `tests/integration/inningsSummary.test.ts` | [ ] |
+| G1-01 | [BRIEF] | Redis pub/sub across 2 instances + Redis rate-limiter (without breaking single-leader simulator) | `server/src/ws/redisPubSub.ts` | `tests/realtime/twoInstance.test.ts` | [ ] |
+| B-01 | [BRIEF] | Bonus: Web Push wickets / PWA offline scorecard / Voice Ask (only if stable) | `web/public/sw.js`, `server/src/services/push.ts`, `web/src/components/AskPanel.tsx` | Live incognito verification | [ ] |
+| B-02 | [PREFERENCE] | Single P4 3D hero visual (lazy-loaded, `prefers-reduced-motion` safe, zero score delay) | `web/src/components/HeroBall.tsx` | Mobile frame rate & bundle check | [ ] |

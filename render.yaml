@@ -1,0 +1,51 @@
+# Render Blueprint — Single long-lived free web service (no Render Free Postgres due to 30-day expiry)
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DB_DRIVER
+        value: postgres
+      - key: SIMULATOR_TICK_MS
+        value: "3000"
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: AI_COMMENTARY_PROVIDER
+        value: gemini
+      - key: AI_COMMENTARY_MODELS
+        value: gemma-4-31b-it,gemma-4-26b-a4b-it
+      - key: AI_MODERATION_PROVIDER
+        value: gemini
+      - key: AI_MODERATION_MODEL
+        value: gemini-3.5-flash-lite
+      - key: AI_ASK_PROVIDER
+        value: gemini
+      - key: AI_ASK_MODEL
+        value: gemini-3.5-flash-lite
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        value: admin@krikbuzz.demo
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_FAN_EMAIL
+        value: fan@krikbuzz.demo
+      - key: DEMO_FAN_PASSWORD
+        sync: false

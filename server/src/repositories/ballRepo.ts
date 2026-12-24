@@ -1,0 +1,310 @@
+import { randomUUID } from 'node:crypto';
+import type { DbPool } from '../db/client.js';
+import {
+  buildScoreSnapshot,
+  type BallEvent,
+  type CommentarySource,
+  type ExtrasType,
+  type MatchStatus,
+} from '../types/match.js';
+
+export const BALLS_PAGE_LIMIT = 500;
+
+interface BallRow {
+  seq: number;
+  match_id: string;
+  cycle: number;
+  innings: 1 | 2;
+  over: number;
+  ball_in_over: number;
+  legal_ball: boolean;
+  batter: string;
+  non_striker: string;
+  bowler: string;
+  batting_team: string;
+  runs_off_bat: number;
+  extras_type: ExtrasType;
+  extras_runs: number;
+  total_runs: number;
+  is_wicket: boolean;
+  wicket_type: string | null;
+  player_out: string | null;
+  score_runs: number;
+  score_wickets: number;
+  score_legal_balls: number;
+  commentary: string | null;
+  commentary_source: CommentarySource;
+  created_at: Date | string;
+}
+
+function toIsoString(val: Date | string): string {
+  return val instanceof Date ? val.toISOString() : new Date(val).toISOString();
+}
+
+function mapBallRow(row: BallRow): BallEvent {
+  return {
+    type: 'ball',
+    seq: row.seq,
+    matchId: row.match_id,
+    cycle: row.cycle,
+    innings: row.innings,
+    over: row.over,
+    ballInOver: row.ball_in_over,
+    legalBall: row.legal_ball,
+    batter: row.batter,
+    nonStriker: row.non_striker,
+    bowler: row.bowler,
+    battingTeam: row.batting_team,
+    runsOffBat: row.runs_off_bat,
+    extras: {
+      type: row.extras_type,
+      runs: row.extras_runs,
+    },
+    totalRuns: row.total_runs,
+    wicket: {
+      isWicket: row.is_wicket,
+      type: row.wicket_type,
+      playerOut: row.player_out,
+    },
+    scoreAfter: buildScoreSnapshot(row.score_runs, row.score_wickets, row.score_legal_balls),
+    commentary: row.commentary,
+    commentarySource: row.commentary_source,
+    createdAt: toIsoString(row.created_at),
+  };
+}
+
+export interface AppendBallInput {
+  matchId: string;
+  cycle: number;
+  innings: 1 | 2;
+  over: number;
+  ballInOver: number;
+  legalBall: boolean;
+  batter: string;
+  nonStriker: string;
+  bowler: string;
+  battingTeam: string;
+  runsOffBat: number;
+  extrasType: ExtrasType;
+  extrasRuns: number;
+  totalRuns: number;
+  isWicket: boolean;
+  wicketType: string | null;
+  playerOut: string | null;
+  scoreRuns: number;
+  scoreWickets: number;
+  scoreLegalBalls: number;
+  nextMatchStatus: MatchStatus;
+  nextTarget: number | null;
+}
+
+export class BallRepository {
+  constructor(private readonly db: DbPool) {}
+
+  async appendBallAtomic(input: AppendBallInput): Promise<BallEvent> {
+    return this.db.withTransaction(async (tx) => {
+      const { rows: matchRows } = await tx.query<{ last_seq: number }>(
+        'SELECT last_seq FROM matches WHERE id = $1 FOR UPDATE',
+        [input.matchId]
+      );
+
+      const currentMatch = matchRows[0];
+      if (!currentMatch) {
+        throw new Error(`Match ${input.matchId} not found`);
+      }
+
+      const nextSeq = currentMatch.last_seq + 1;
+      const id = randomUUID();
+
+      const { rows: insertedRows } = await tx.query<BallRow>(
+        `INSERT INTO balls (
+          id, match_id, seq, cycle, innings, over, ball_in_over, legal_ball,
+          batter, non_striker, bowler, batting_team,
+          runs_off_bat, extras_type, extras_runs, total_runs,
+          is_wicket, wicket_type, player_out,
+          score_runs, score_wickets, score_legal_balls,
+          commentary, commentary_source
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8,
+          $9, $10, $11, $12,
+          $13, $14, $15, $16,
+          $17, $18, $19,
+          $20, $21, $22,
+          NULL, NULL
+        )
+        RETURNING seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+                  batter, non_striker, bowler, batting_team,
+                  runs_off_bat, extras_type, extras_runs, total_runs,
+                  is_wicket, wicket_type, player_out,
+                  score_runs, score_wickets, score_legal_balls,
+                  commentary, commentary_source, created_at`,
+        [
+          id,
+          input.matchId,
+          nextSeq,
+          input.cycle,
+          input.innings,
+          input.over,
+          input.ballInOver,
+          input.legalBall,
+          input.batter,
+          input.nonStriker,
+          input.bowler,
+          input.battingTeam,
+          input.runsOffBat,
+          input.extrasType,
+          input.extrasRuns,
+          input.totalRuns,
+          input.isWicket,
+          input.wicketType,
+          input.playerOut,
+          input.scoreRuns,
+          input.scoreWickets,
+          input.scoreLegalBalls,
+        ]
+      );
+
+      await tx.query(
+        `UPDATE matches
+         SET last_seq = $2,
+             cycle = $3,
+             current_innings = $4,
+             status = $5,
+             target = $6,
+             score_runs = $7,
+             score_wickets = $8,
+             score_legal_balls = $9,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [
+          input.matchId,
+          nextSeq,
+          input.cycle,
+          input.innings,
+          input.nextMatchStatus,
+          input.nextTarget,
+          input.scoreRuns,
+          input.scoreWickets,
+          input.scoreLegalBalls,
+        ]
+      );
+
+      return mapBallRow(insertedRows[0]!);
+    });
+  }
+
+  async getBallsSince(
+    matchId: string,
+    sinceSeq: number,
+    limit = BALLS_PAGE_LIMIT
+  ): Promise<{ balls: BallEvent[]; lastSeq: number; hasMore: boolean }> {
+    const safeLimit = Math.min(Math.max(1, limit), BALLS_PAGE_LIMIT);
+    const { rows } = await this.db.query<BallRow>(
+      `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+              batter, non_striker, bowler, batting_team,
+              runs_off_bat, extras_type, extras_runs, total_runs,
+              is_wicket, wicket_type, player_out,
+              score_runs, score_wickets, score_legal_balls,
+              commentary, commentary_source, created_at
+       FROM balls
+       WHERE match_id = $1 AND seq > $2
+       ORDER BY seq ASC
+       LIMIT $3`,
+      [matchId, sinceSeq, safeLimit + 1]
+    );
+
+    const hasMore = rows.length > safeLimit;
+    const pageRows = hasMore ? rows.slice(0, safeLimit) : rows;
+    const balls = pageRows.map(mapBallRow);
+    const lastSeq = balls.length > 0 ? balls[balls.length - 1]!.seq : sinceSeq;
+    return { balls, lastSeq, hasMore };
+  }
+
+  async getLatestBall(matchId: string): Promise<BallEvent | null> {
+    const { rows } = await this.db.query<BallRow>(
+      `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+              batter, non_striker, bowler, batting_team,
+              runs_off_bat, extras_type, extras_runs, total_runs,
+              is_wicket, wicket_type, player_out,
+              score_runs, score_wickets, score_legal_balls,
+              commentary, commentary_source, created_at
+       FROM balls
+       WHERE match_id = $1
+       ORDER BY seq DESC
+       LIMIT 1`,
+      [matchId]
+    );
+    return rows[0] ? mapBallRow(rows[0]) : null;
+  }
+
+  async getBallsForCycleInnings(
+    matchId: string,
+    cycle: number,
+    innings: 1 | 2
+  ): Promise<BallEvent[]> {
+    const { rows } = await this.db.query<BallRow>(
+      `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+              batter, non_striker, bowler, batting_team,
+              runs_off_bat, extras_type, extras_runs, total_runs,
+              is_wicket, wicket_type, player_out,
+              score_runs, score_wickets, score_legal_balls,
+              commentary, commentary_source, created_at
+       FROM balls
+       WHERE match_id = $1 AND cycle = $2 AND innings = $3
+       ORDER BY seq ASC`,
+      [matchId, cycle, innings]
+    );
+    return rows.map(mapBallRow);
+  }
+
+  async updateCommentary(
+    matchId: string,
+    seq: number,
+    commentary: string,
+    source: 'ai' | 'fallback'
+  ): Promise<boolean> {
+    const res = await this.db.query(
+      `UPDATE balls
+       SET commentary = $3, commentary_source = $4
+       WHERE match_id = $1 AND seq = $2`,
+      [matchId, seq, commentary, source]
+    );
+    return res.rowCount > 0;
+  }
+
+  async updateMatchTransition(
+    matchId: string,
+    updates: {
+      status: MatchStatus;
+      cycle: number;
+      currentInnings: 1 | 2;
+      target: number | null;
+      scoreRuns: number;
+      scoreWickets: number;
+      scoreLegalBalls: number;
+    }
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE matches
+       SET status = $2,
+           cycle = $3,
+           current_innings = $4,
+           target = $5,
+           score_runs = $6,
+           score_wickets = $7,
+           score_legal_balls = $8,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [
+        matchId,
+        updates.status,
+        updates.cycle,
+        updates.currentInnings,
+        updates.target,
+        updates.scoreRuns,
+        updates.scoreWickets,
+        updates.scoreLegalBalls,
+      ]
+    );
+  }
+}

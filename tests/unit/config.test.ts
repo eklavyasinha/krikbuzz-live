@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { loadEnv } from '../../server/src/config/env.js';
+
+describe('Environment configuration', () => {
+  it('defaults to pglite locally when DATABASE_URL is absent', () => {
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_URL: undefined,
+      DB_DRIVER: 'auto',
+    });
+    expect(env.resolvedDbDriver).toBe('pglite');
+    expect(env.commentaryModelList).toEqual(['gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
+  });
+
+  it('rejects missing DATABASE_URL in production', () => {
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: undefined,
+        DB_DRIVER: 'auto',
+      })
+    ).toThrow(/DATABASE_URL is required in production/);
+  });
+
+  it('resolves postgres when DATABASE_URL is provided in production', () => {
+    const env = loadEnv({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/postgres',
+    });
+    expect(env.resolvedDbDriver).toBe('postgres');
+    expect(env.SIMULATOR_TICK_MS).toBe(3000);
+  });
+
+  it('enforces simulator tick interval <= 3000ms', () => {
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'test',
+        SIMULATOR_TICK_MS: '5000',
+      })
+    ).toThrow();
+  });
+});
