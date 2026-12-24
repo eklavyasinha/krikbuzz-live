@@ -2,32 +2,41 @@
 
 Real-time T20 cricket match centre with sub-second WebSocket fan-out, reconnect missed-ball replay, per-over predictions & leaderboard, moderated fan chat, and grounded AI commentary & Q&A.
 
-> **Current Build Stage:** Phase 1 Feasibility Gate Skeleton completed locally; progressing into Phase 2+ mandatory features. See [TEST_RESULTS.md](TEST_RESULTS.md) for exact PASS / BLOCKED / NOT RUN status.
+> **Current Build Stage:** All mandatory backend & frontend features (**M1–M7**) built and verified locally (`40/40` Vitest tests, `116 kB` Next.js static export, Supabase Free PostgreSQL schema applied, 600-ball live Gemma benchmark **PASS** at 39% AI / 61% honest fallback). Awaiting **Render Free** deploy for live URL verification and the 2-hour live soak test. See [TEST_RESULTS.md](TEST_RESULTS.md) for exact PASS / BLOCKED statuses.
 
 ---
 
-## Tech Stack (Locked Zero-Budget Architecture)
+## Tech Stack (Zero-Budget Architecture)
 
 - **Backend & Realtime:** Node.js 22+ · Express · TypeScript · `ws` WebSocket hub
-- **Simulator:** In-process drift-corrected 3-second T20 delivery engine with PostgreSQL lease lock and persisted state recovery
-- **Database:** PostgreSQL (`pg` parameterized queries + numbered SQL migrations) hosted on **Supabase Free** (local test fallback uses `@electric-sql/pglite` only when `DATABASE_URL` is absent in dev/test)
-- **Frontend:** Next.js + React + TypeScript *(Phase 8)*
-- **AI:** `@google/genai` (Gemini API prioritizing `gemma-4-31b-it` / `gemma-4-26b-a4b-it` for commentary and `gemini-3.5-flash-lite` for moderation & Q&A), with quota-aware queue and honest templated fallback
+- **Simulator:** In-process drift-corrected 3-second T20 delivery engine with PostgreSQL lease lock, monotonic sequence continuity, and persisted state recovery
+- **Database:** PostgreSQL (`pg` parameterized queries + numbered SQL migrations `001_init.sql` & `002_core_features.sql`) hosted on **Supabase Free** (local test fallback uses `@electric-sql/pglite` only when `DATABASE_URL` is absent in dev/test)
+- **Frontend:** Next.js 15 (React + TypeScript, `output: 'export'` served from Express in production, dark navy `#101820` + lime `#B7E36A`, mobile-first + desktop 2-column layout)
+- **AI:** `@google/genai` (`^3.12.0`) prioritizing `gemma-4-26b-a4b-it`, `gemma-4-31b-it` for non-blocking commentary and `gemini-3.5-flash-lite` for chat moderation & Ask phrasing, backed by quota-aware queue and templated fallbacks
 - **Hosting:** Portable Docker single-service deployment targeting **Render Free** + external `/api/health` monitor ([UPTIME_SETUP.md](docs/UPTIME_SETUP.md))
 
 ---
 
-## Implemented Endpoints (Current Phase 1 Skeleton)
+## Implemented API & WebSocket Endpoints
 
-| Endpoint | Contract | Status |
+| Endpoint | Contract | Auth / Role |
 |---|---|---|
-| `GET /api/health` | `200 { "status": "ok", ... }` | Implemented |
-| `GET /api/health/ready` *(extension)* | `200` if DB healthy, `503` if DB unreachable | Implemented |
-| `GET /api/matches` | `200 { "matches": [...] }` (`demo` always live) | Implemented |
-| `GET /api/matches/:id/balls?since=<seq>` | `200 { "balls": [...], "lastSeq", "hasMore" }` (cap 500) | Implemented |
-| `WS /ws?matchId=<id>&since=<seq>` | Live ball fan-out + replay/live race-free catch-up | Implemented |
-
-Auth, predictions, chat, Ask the match, admin simulate, and Next.js UI are scheduled in Phases 2–8 (see [REQUIREMENT_CHECKLIST.md](docs/REQUIREMENT_CHECKLIST.md)).
+| `GET /api/health` | `200 { "status": "ok", ... }` | Public |
+| `GET /api/health/ready` *(extension)* | `200` if DB healthy, `503` if DB unreachable | Public |
+| `POST /api/auth/signup` | `201 { token, user }` (always `fan`) | Public (IP rate-limited) |
+| `POST /api/auth/login` | `200 { token, user }` / `401` generic error | Public (IP rate-limited) |
+| `GET /api/auth/me` *(extension)* | `200 { user }` | Bearer JWT |
+| `GET /api/matches` | `200 { matches }` (`demo` always live) | Public |
+| `GET /api/matches/:id/balls?since=<seq>` | `200 { balls, lastSeq, hasMore }` (cap 500) | Public |
+| `GET /api/matches/:id/scorecard` *(extension)* | `200 { match, scorecard, openWindow }` | Public |
+| `POST /api/matches/:id/simulate` | `{ action?: 'step'\|'start'\|'pause'\|'resume' }` | Admin Bearer JWT |
+| `POST /api/matches/:id/predictions` | `201 { prediction }` (next over before first ball) | Bearer JWT |
+| `GET /api/matches/:id/predictions/me` *(extension)* | `200 { predictions }` (active cycle) | Bearer JWT |
+| `GET /api/matches/:id/leaderboard` | `200 { leaderboard }` (active cycle, top 100) | Public |
+| `POST /api/matches/:id/chat` | `201 { message }` / `422` abusive / `429` (>5/10s) | Bearer JWT |
+| `GET /api/matches/:id/chat?limit=&before=` *(extension)* | `200 { messages }` | Public |
+| `POST /api/matches/:id/ask` | `200 { answer }` (grounded or honest refusal; 10/min) | Bearer JWT |
+| `WS /ws?matchId=<id>&since=<seq>` | Live `ball`, `commentary`, `chat`, `prediction_result`, `leaderboard`, `system` events + replay catch-up | Public |
 
 ---
 
@@ -36,12 +45,14 @@ Auth, predictions, chat, Ask the match, admin simulate, and Next.js UI are sched
 ```bash
 cp .env.example .env
 npm install
+npm --prefix web install
 npm run typecheck
+npm run build:all
 npm test
 npm run dev
 ```
 
-When `DATABASE_URL` is unset in `development` or `test`, the server runs on a clearly logged local `@electric-sql/pglite` PostgreSQL fallback. Production (`NODE_ENV=production`) strictly requires `DATABASE_URL`.
+When `DATABASE_URL` is unset in `development` or `test`, the server runs on a clearly logged local `@electric-sql/pglite` PostgreSQL fallback. Production (`NODE_ENV=production`) strictly requires `DATABASE_URL` and `JWT_SECRET`.
 
 ## Gate & Benchmark Scripts
 

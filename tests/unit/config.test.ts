@@ -23,10 +23,19 @@ describe('Environment configuration', () => {
     ).toThrow(/DATABASE_URL is required in production/);
   });
 
-  it('resolves postgres when DATABASE_URL is provided in production', () => {
+  it('resolves postgres and rejects weak JWT_SECRET in production', () => {
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/postgres',
+        JWT_SECRET: 'short',
+      })
+    ).toThrow(/JWT_SECRET/);
+
     const env = loadEnv({
       NODE_ENV: 'production',
       DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/postgres',
+      JWT_SECRET: 'a-very-strong-production-jwt-secret-32-chars',
     });
     expect(env.resolvedDbDriver).toBe('postgres');
     expect(env.SIMULATOR_TICK_MS).toBe(3000);

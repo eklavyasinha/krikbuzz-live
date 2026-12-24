@@ -248,8 +248,63 @@ export class MatchWsHub {
       } else {
         // Replay every persisted ball with seq > sinceSeq, paging internally past the 500 REST cap
         let cursor = sinceSeq;
+        let truncatedNotified = false;
         while (ws.readyState === WebSocket.OPEN) {
           const page = await this.ballRepo.getBallsSince(matchId, cursor);
+          if (
+            !truncatedNotified &&
+            cursor === sinceSeq &&
+            page.earliestSeq !== null &&
+            sinceSeq + 1 < page.earliestSeq
+          ) {
+            truncatedNotified = true;
+            log.info('WS replay truncated by retention boundary', {
+              clientId: session.id,
+              matchId,
+              sinceSeq,
+              earliestSeq: page.earliestSeq,
+            });
+            const snapshotPayload = JSON.stringify({
+              type: 'system',
+              event: 'snapshot',
+              matchId: match.id,
+              score: match.score,
+              lastSeq: match.lastSeq,
+              cycle: match.cycle,
+              currentInnings: match.currentInnings,
+              status: match.status,
+              target: match.target,
+              message: `History before seq ${page.earliestSeq} was pruned; resuming from earliest retained ball.`,
+            });
+            if (!this.safeSend(session, snapshotPayload)) {
+              return;
+            }
+          }
+          if (cursor === sinceSeq && page.balls.length === 0 && match.lastSeq > sinceSeq) {
+            log.info('WS since cursor exceeds retained history; emitting snapshot', {
+              clientId: session.id,
+              matchId,
+              sinceSeq,
+              matchLastSeq: match.lastSeq,
+            });
+            const snapshotPayload = JSON.stringify({
+              type: 'system',
+              event: 'snapshot',
+              matchId: match.id,
+              score: match.score,
+              lastSeq: match.lastSeq,
+              cycle: match.cycle,
+              currentInnings: match.currentInnings,
+              status: match.status,
+              target: match.target,
+              message: `History up to seq ${sinceSeq} is unavailable; synced to latest snapshot.`,
+            });
+            if (!this.safeSend(session, snapshotPayload)) {
+              return;
+            }
+            session.lastSentSeq = Math.max(session.lastSentSeq, match.lastSeq);
+            break;
+          }
           for (const ball of page.balls) {
             if (ws.readyState !== WebSocket.OPEN) break;
             if (ball.seq > session.lastSentSeq) {

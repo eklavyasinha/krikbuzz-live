@@ -33,8 +33,9 @@ function parseArgs(): BenchmarkArgs {
 
 async function main() {
   const cfg = parseArgs();
+  const usePostgres = process.argv.includes('--use-postgres');
   const env = loadEnv({
-    DB_DRIVER: process.env.DATABASE_URL ? 'postgres' : 'pglite',
+    DB_DRIVER: usePostgres && process.env.DATABASE_URL ? 'postgres' : 'pglite',
     PGLITE_DATA_DIR: 'memory',
   });
 
