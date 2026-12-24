@@ -34,7 +34,9 @@ const jetbrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://krikbuzz-live.onrender.com'),
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL || 'https://krikbuzz-live-0dki.onrender.com'
+  ),
   title: 'Krikbuzz Live — Real-Time T20 Cricket Match Centre',
   description:
     'Live T20 ball-by-ball cricket match centre with sub-second WebSocket updates, reconnect replay, over predictions, moderated fan chat, and grounded match Q&A.',

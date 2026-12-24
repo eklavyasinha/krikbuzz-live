@@ -6,9 +6,10 @@ import { useAuth } from '../hooks/useAuth';
 import { ApiError, api } from '../lib/api';
 
 const SAMPLE_QUESTIONS = [
+  'What is the current score?',
   'Who is the top scorer?',
   'Who has the best bowling figures?',
-  'What is the current run rate?',
+  'How was the previous over?',
 ];
 
 export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
@@ -46,21 +47,21 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
     <section className="panel" aria-label="Ask the match">
       <div className="panel-header">
         <h2 className="panel-title">Ask the Match</h2>
-        <span className="mono" style={{ fontSize: 12, color: 'var(--accent-teal)' }}>
-          Grounded in ball DB
+        <span className="status-pill mono" style={{ padding: '2px 8px', fontSize: 11, color: 'var(--accent-teal)' }}>
+          DB-grounded Q&A
         </span>
       </div>
 
-      <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-          Answers are computed directly from persisted deliveries in the active cycle. Out-of-scope
-          or speculative questions are declined.
+      <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)' }}>
+          Facts are computed directly from persisted deliveries in this cycle. Speculative or
+          out-of-scope prompts are refused honestly.
         </p>
 
         {!user ? (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              Sign in to ask match statistics questions.
+              Sign in to ask live match statistics questions.
             </span>
             <Link href="/login" className="btn btn-primary btn-sm">
               Sign In to Ask
@@ -68,7 +69,7 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
           </div>
         ) : (
           <>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {SAMPLE_QUESTIONS.map((sq) => (
                 <button
                   key={sq}
@@ -105,7 +106,7 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
                 onChange={(e) => setQuestion(e.target.value)}
               />
               <button type="submit" className="btn btn-primary" disabled={asking}>
-                {asking ? 'Checking…' : 'Ask the Match'}
+                {asking ? 'Checking…' : 'Ask'}
               </button>
             </form>
           </>
@@ -117,21 +118,23 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
           </div>
         )}
 
+        {asking && !answer && <div className="skeleton" style={{ height: 64 }} />}
+
         {answer && (
           <div
             style={{
-              padding: 14,
-              borderRadius: 10,
+              padding: 16,
+              borderRadius: 12,
               background: 'var(--bg-void)',
-              border: '1px solid var(--border-slate)',
+              border: '1px solid var(--border-bright)',
             }}
           >
             {askedQuestion && (
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+              <div className="mono" style={{ fontSize: 11.5, color: 'var(--accent-lime)', marginBottom: 6 }}>
                 Q: {askedQuestion}
               </div>
             )}
-            <div style={{ fontSize: 15, lineHeight: 1.55 }}>{answer}</div>
+            <div style={{ fontSize: 14.5, lineHeight: 1.58 }}>{answer}</div>
           </div>
         )}
       </div>
