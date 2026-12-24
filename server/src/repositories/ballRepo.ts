@@ -237,6 +237,22 @@ export class BallRepository {
     return rows[0] ? mapBallRow(rows[0]) : null;
   }
 
+  async getBallsForCycle(matchId: string, cycle: number): Promise<BallEvent[]> {
+    const { rows } = await this.db.query<BallRow>(
+      `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+              batter, non_striker, bowler, batting_team,
+              runs_off_bat, extras_type, extras_runs, total_runs,
+              is_wicket, wicket_type, player_out,
+              score_runs, score_wickets, score_legal_balls,
+              commentary, commentary_source, created_at
+       FROM balls
+       WHERE match_id = $1 AND cycle = $2
+       ORDER BY seq ASC`,
+      [matchId, cycle]
+    );
+    return rows.map(mapBallRow);
+  }
+
   async getBallsForCycleInnings(
     matchId: string,
     cycle: number,

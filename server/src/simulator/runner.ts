@@ -29,6 +29,7 @@ export interface SimulatorHooks {
     matchId: string;
     cycle: number;
     innings: 1 | 2;
+    lastStartedOver: number;
   }) => Promise<void>;
 }
 
@@ -292,6 +293,7 @@ export class MatchSimulatorRunner {
               matchId: this.matchId,
               cycle: delivery.cycle,
               innings: delivery.innings,
+              lastStartedOver: delivery.over,
             })
             .catch((err) => log.error('onInningsEnded hook failed', { err }));
         }

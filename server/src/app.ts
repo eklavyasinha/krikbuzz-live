@@ -9,12 +9,19 @@ import type { DbPool } from './db/client.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import type { BallRepository } from './repositories/ballRepo.js';
+import type { ChatRepository } from './repositories/chatRepo.js';
 import type { MatchRepository } from './repositories/matchRepo.js';
+import type { PredictionRepository } from './repositories/predictionRepo.js';
 import type { UserRepository } from './repositories/userRepo.js';
+import { createAskRouter } from './routes/ask.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createChatRouter } from './routes/chat.js';
 import { createHealthRouter } from './routes/health.js';
 import { createMatchesRouter } from './routes/matches.js';
+import { createPredictionsRouter } from './routes/predictions.js';
 import { createSimulateRouter } from './routes/simulate.js';
+import type { AskMatchService } from './services/ai/ask.js';
+import type { ChatModerationService } from './services/ai/moderation.js';
 import type { MatchSimulatorRunner } from './simulator/runner.js';
 import type { SlidingWindowRateLimiter } from './utils/rateLimiter.js';
 import { createLogger } from './utils/logger.js';
@@ -28,9 +35,15 @@ export interface AppDependencies {
   userRepo: UserRepository;
   matchRepo: MatchRepository;
   ballRepo: BallRepository;
+  predictionRepo: PredictionRepository;
+  chatRepo: ChatRepository;
   wsHub: MatchWsHub;
   simulator: MatchSimulatorRunner;
+  moderationService: ChatModerationService;
+  askService: AskMatchService;
   authIpLimiter: SlidingWindowRateLimiter;
+  chatLimiter: SlidingWindowRateLimiter;
+  askLimiter: SlidingWindowRateLimiter;
 }
 
 function findWebDistDir(): string | null {
@@ -114,7 +127,39 @@ export function createApp(deps: AppDependencies): Express {
     })
   );
 
-  app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo));
+  app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo, deps.predictionRepo));
+
+  app.use(
+    '/api',
+    createPredictionsRouter({
+      matchRepo: deps.matchRepo,
+      predictionRepo: deps.predictionRepo,
+      requireAuth,
+    })
+  );
+
+  app.use(
+    '/api',
+    createChatRouter({
+      matchRepo: deps.matchRepo,
+      chatRepo: deps.chatRepo,
+      moderationService: deps.moderationService,
+      chatLimiter: deps.chatLimiter,
+      wsHub: deps.wsHub,
+      requireAuth,
+    })
+  );
+
+  app.use(
+    '/api',
+    createAskRouter({
+      matchRepo: deps.matchRepo,
+      ballRepo: deps.ballRepo,
+      askService: deps.askService,
+      askLimiter: deps.askLimiter,
+      requireAuth,
+    })
+  );
 
   app.use(
     '/api',
@@ -145,7 +190,7 @@ export function createApp(deps: AppDependencies): Express {
     app.get('/', (_req, res) => {
       res.status(200).json({
         service: 'krikbuzz-live',
-        phase: 'phase-2-auth-and-simulator',
+        phase: 'phase-3-core-backend-complete',
         health: '/api/health',
         matches: '/api/matches',
         ws: '/ws?matchId=demo',

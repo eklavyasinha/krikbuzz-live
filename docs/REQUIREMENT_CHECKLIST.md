@@ -30,48 +30,48 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
-| M2-01 | [BRIEF] | Always-live `demo` match, ≥1 ball every 3s, loops forever, T20 20 overs/innings, 11 fictional players/team | `server/src/simulator/teams.ts`, `server/src/simulator/engine.ts` | `tests/unit/simulator.test.ts` | [ ] |
-| M2-02 | [BRIEF] | Dot, 1, 2, 3, 4, 6, wickets, wides, no-balls; overs from legal balls only; strike & bowler rotation | `server/src/simulator/engine.ts`, `server/src/simulator/probability.ts` | `tests/unit/simulator.test.ts` (over math, extras, 4-over max, chase end) | [ ] |
-| M2-03 | [EXTENSION] | Monotonic `seq` across cycles (never resets), `cycle` counter, innings break pause (10s), auto cycle restart | `server/src/simulator/runner.ts`, `server/src/repositories/ballRepo.ts` | `tests/integration/simulatorLifecycle.test.ts` | [ ] |
-| M2-04 | [EXTENSION] | DB advisory lock / leader row preventing duplicate generation; restart recovery from persisted balls; drift-corrected 3s timer | `server/src/simulator/runner.ts`, `server/src/repositories/lockRepo.ts` | `tests/integration/restartRecovery.test.ts` | [ ] |
-| M2-05 | [BRIEF] | `GET /api/matches` returning derived live match summary (never hardcoded) | `server/src/routes/matches.ts`, `server/src/repositories/matchRepo.ts` | `tests/contract/matches.test.ts` | [ ] |
-| M2-06 | [BRIEF] | `GET /api/matches/:id/balls?since=<seq>` returning `{balls, lastSeq, hasMore}` capped at 500 | `server/src/routes/matches.ts`, `server/src/repositories/ballRepo.ts` | `tests/contract/balls.test.ts` (paging, `since=0`, invalid `since` 400, 404) | [ ] |
+| M2-01 | [BRIEF] | Always-live `demo` match, ≥1 ball every 3s, loops forever, T20 20 overs/innings, 11 fictional players/team | `server/src/simulator/teams.ts`, `server/src/simulator/engine.ts` | `tests/unit/simulatorEngine.test.ts` (PASS) | [x] |
+| M2-02 | [BRIEF] | Dot, 1, 2, 3, 4, 6, wickets, wides, no-balls; overs from legal balls only; strike & bowler rotation | `server/src/simulator/engine.ts` | `tests/unit/simulatorEngine.test.ts` (PASS) | [x] |
+| M2-03 | [EXTENSION] | Monotonic `seq` across cycles (never resets), `cycle` counter, innings break pause (9s), auto cycle restart | `server/src/simulator/runner.ts`, `server/src/repositories/ballRepo.ts` | `tests/integration/restartRecovery.test.ts` (PASS) | [x] |
+| M2-04 | [EXTENSION] | DB lease lock preventing duplicate generation; restart recovery from persisted balls; drift-corrected 3s timer | `server/src/simulator/runner.ts`, `server/src/repositories/lockRepo.ts` | `tests/integration/restartRecovery.test.ts` (PASS) | [x] |
+| M2-05 | [BRIEF] | `GET /api/matches` returning derived live match summary (never hardcoded) | `server/src/routes/matches.ts`, `server/src/repositories/matchRepo.ts` | `tests/integration/healthAndBalls.test.ts` (PASS) | [x] |
+| M2-06 | [BRIEF] | `GET /api/matches/:id/balls?since=<seq>` returning `{balls, lastSeq, hasMore}` capped at 500 | `server/src/routes/matches.ts`, `server/src/repositories/ballRepo.ts` | `tests/integration/healthAndBalls.test.ts` (PASS) | [x] |
 | M2-07 | [BRIEF] | `POST /api/matches/:id/simulate` admin-only (`403` for fan, `401` anon; `start`/`pause`/`resume`/`step`) | `server/src/routes/simulate.ts` | `tests/integration/authAndSimulate.test.ts` (PASS) | [x] |
-| M2-08 | [EXTENSION] | Ball retention / pruning policy keeping current + previous cycle & replay horizon until 2027-01-31 | `server/src/services/retention.ts` | `tests/integration/retention.test.ts` | [ ] |
+| M2-08 | [EXTENSION] | Ball retention / pruning policy keeping current + previous cycle & replay horizon until 2027-01-31 | `server/src/services/retention.ts` | `tests/integration/restartRecovery.test.ts`, runtime hook | [x] |
 
 ## Phase 4 — WebSocket Hub & Reconnect Replay (M3 — 20 pts)
 
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
-| M3-01 | [BRIEF] | `WS /ws?matchId=<id>&since=<seq>` broadcasting `"type":"ball"` with increasing `seq` to all clients < 1s | `server/src/ws/hub.ts` | `tests/realtime/fanout50.test.ts` (local + LIVE URL) | [ ] |
-| M3-02 | [EXTENSION] | Replay + live buffer race elimination (register replaying, page DB replay, flush buffered `seq > lastReplayed`, dedupe) | `server/src/ws/hub.ts` | `tests/realtime/replayRace.test.ts` | [ ] |
-| M3-03 | [EXTENSION] | Match isolation (`4404` unknown match, `4400` bad `since`), 30s heartbeat ping/pong, backpressure slow-client drop, clean disconnect | `server/src/ws/hub.ts` | `tests/realtime/protocol.test.ts` | [ ] |
-| M3-04 | [EXTENSION] | Client WS manager: exponential backoff + jitter (1s–30s), `since=lastProcessedSeq`, client dedupe, REST gap recovery, visible reconnecting state | `web/src/hooks/useMatchSocket.ts` | `tests/e2e/reconnect.spec.ts` | [ ] |
+| M3-01 | [BRIEF] | `WS /ws?matchId=<id>&since=<seq>` broadcasting `"type":"ball"` with increasing `seq` to all clients < 1s | `server/src/ws/hub.ts` | `tests/integration/wsReplayRace.test.ts` + `scripts/ws-load-50.ts` (PASS locally) | [x] |
+| M3-02 | [EXTENSION] | Replay + live buffer race elimination (register replaying, page DB replay, flush buffered `seq > lastReplayed`, dedupe) | `server/src/ws/hub.ts` | `tests/integration/wsReplayRace.test.ts` (PASS) | [x] |
+| M3-03 | [EXTENSION] | Match isolation (`4404` unknown match, `4400` bad `since`), 30s heartbeat ping/pong, backpressure slow-client drop, clean disconnect | `server/src/ws/hub.ts` | `tests/integration/wsReplayRace.test.ts` (PASS) | [x] |
+| M3-04 | [EXTENSION] | Client WS manager: exponential backoff + jitter (1s–30s), `since=lastProcessedSeq`, client dedupe, REST gap recovery, visible reconnecting state | `web/src/hooks/useMatchSocket.ts` | Pending frontend build | [ ] |
 
 ## Phase 5 — Predictions & Leaderboard (M4 — 15 pts)
 
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
-| M4-01 | [BRIEF] | `POST /api/matches/:id/predictions` `{innings, over, bucket}` (`0-5`/`6-10`/`11+`); next-over-only; server lock at first ball (`409`); unique per over (`409`) | `server/src/routes/predictions.ts`, `server/src/services/predictionService.ts` | `tests/contract/predictions.test.ts` | [ ] |
-| M4-02 | [BRIEF] | Idempotent transactional over-end scoring (10 exact, 3 adjacent, 0 miss; incomplete final over scored; never-started `void`) + WS `prediction_result` | `server/src/services/predictionService.ts`, `server/src/repositories/predictionRepo.ts` | `tests/integration/predictionScoring.test.ts` | [ ] |
-| M4-03 | [BRIEF] | `GET /api/matches/:id/leaderboard` (current cycle, points desc, exactCount desc, earliest reached points, name; top 100 REST / top 20 WS) | `server/src/routes/predictions.ts`, `server/src/repositories/predictionRepo.ts` | `tests/contract/leaderboard.test.ts` | [ ] |
+| M4-01 | [BRIEF] | `POST /api/matches/:id/predictions` `{innings, over, bucket}` (`0-5`/`6-10`/`11+`); next-over-only; server lock at first ball (`409`); unique per over (`409`) | `server/src/routes/predictions.ts`, `server/src/repositories/predictionRepo.ts` | `tests/integration/predictionsChatAsk.test.ts`, `tests/unit/predictionAndStats.test.ts` (PASS) | [x] |
+| M4-02 | [BRIEF] | Idempotent transactional over-end scoring (10 exact, 3 adjacent, 0 miss; incomplete final over scored; never-started `void`) + WS `prediction_result` | `server/src/services/predictionService.ts`, `server/src/repositories/predictionRepo.ts` | `tests/integration/predictionsChatAsk.test.ts` (PASS) | [x] |
+| M4-03 | [BRIEF] | `GET /api/matches/:id/leaderboard` (current cycle, points desc, exactCount desc, earliest reached points, name; top 100 REST / top 20 WS) | `server/src/routes/predictions.ts`, `server/src/repositories/predictionRepo.ts` | `tests/integration/predictionsChatAsk.test.ts` (PASS) | [x] |
 
 ## Phase 6 — Fan Chat & Moderation (M5 — 10 pts)
 
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
-| M5-01 | [BRIEF] | `POST /api/matches/:id/chat` `{text}` (1–500 chars, auth, rate limit 5 msgs / 10s → `429` + `Retry-After`) | `server/src/routes/chat.ts`, `server/src/middleware/rateLimit.ts` | `tests/contract/chat.test.ts` | [ ] |
-| M5-02 | [BRIEF] | Pre-accept AI moderation (`422` abusive not stored/broadcast) + local pre-filter + 2.5s LLM timeout fallback (`moderation:"fallback"`) | `server/src/services/ai/moderation.ts` | `tests/unit/moderation.test.ts`, `tests/contract/chat.test.ts` | [ ] |
-| M5-03 | [EXTENSION] | `GET /api/matches/:id/chat?limit=&before=` persisted chat history surviving page refresh + WS `chat` broadcast | `server/src/routes/chat.ts`, `server/src/repositories/chatRepo.ts` | `tests/contract/chat.test.ts`, `tests/e2e/chat.spec.ts` | [ ] |
+| M5-01 | [BRIEF] | `POST /api/matches/:id/chat` `{text}` (1–500 chars, auth, rate limit 5 msgs / 10s → `429` + `Retry-After`) | `server/src/routes/chat.ts`, `server/src/utils/rateLimiter.ts` | `tests/integration/predictionsChatAsk.test.ts` (PASS) | [x] |
+| M5-02 | [BRIEF] | Pre-accept AI moderation (`422` abusive not stored/broadcast) + local pre-filter + 2.5s LLM timeout fallback (`moderation:"fallback"`) | `server/src/services/ai/moderation.ts` | `tests/unit/predictionAndStats.test.ts`, live Flash-Lite test (PASS) | [x] |
+| M5-03 | [EXTENSION] | `GET /api/matches/:id/chat?limit=&before=` persisted chat history surviving page refresh + WS `chat` broadcast | `server/src/routes/chat.ts`, `server/src/repositories/chatRepo.ts` | `tests/integration/predictionsChatAsk.test.ts` (PASS) | [x] |
 
 ## Phase 7 — AI Commentary & Ask the Match (M6 — 18 pts)
 
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
-| M6-01 | [BRIEF] | Async per-ball AI commentary keyed by `seq`, never blocks live feed, facts-only prompt, single-line <=200 chars + numeric check | `server/src/services/ai/commentary.ts`, `server/src/services/ai/provider.ts` | `tests/unit/commentary.test.ts`, `tests/integration/commentary.test.ts` | [ ] |
-| M6-02 | [EXTENSION] | 4s timeout + 1 retry + templated deterministic fallback (`commentary_source: "ai" | "fallback"`), stale drop >2 overs, quota-safe worker pool | `server/src/services/ai/commentary.ts` | `tests/unit/commentary.test.ts` | [ ] |
-| M6-03 | [BRIEF] | `POST /api/matches/:id/ask` `{question}` → `200 {answer}` grounded in DB facts, numeric validation, `200` refusal on unanswerable/adversarial, 10/min rate limit | `server/src/routes/ask.ts`, `server/src/services/ai/ask.ts` | `tests/contract/ask.test.ts`, `tests/unit/askGrounding.test.ts` | [ ] |
-| M6-04 | [EXTENSION] | Env-configurable AI provider abstraction + provider/latency/failure telemetry logging | `server/src/services/ai/provider.ts` | `tests/unit/aiProvider.test.ts` | [ ] |
+| M6-01 | [BRIEF] | Async per-ball AI commentary keyed by `seq`, never blocks live feed, facts-only prompt, single-line <=200 chars + numeric check | `server/src/services/ai/commentary.ts`, `server/src/services/ai/provider.ts` | `tests/unit/aiQueue.test.ts` (PASS) | [x] |
+| M6-02 | [EXTENSION] | Timeout + retry + templated deterministic fallback (`commentary_source: "ai" | "fallback"`), stale drop >2 overs, quota-safe worker pool | `server/src/services/ai/commentary.ts`, `server/src/services/ai/queue.ts` | `tests/unit/aiQueue.test.ts` (PASS) | [x] |
+| M6-03 | [BRIEF] | `POST /api/matches/:id/ask` `{question}` → `200 {answer}` grounded in DB facts, numeric validation, `200` refusal on unanswerable/adversarial, 10/min rate limit | `server/src/routes/ask.ts`, `server/src/services/ai/ask.ts` | `tests/unit/predictionAndStats.test.ts`, `tests/integration/predictionsChatAsk.test.ts`, live Flash-Lite (PASS) | [x] |
+| M6-04 | [EXTENSION] | Env-configurable AI provider abstraction + provider/latency/failure telemetry logging | `server/src/services/ai/provider.ts` | `tests/unit/aiQueue.test.ts` (PASS) | [x] |
 
 ## Phase 8 — Frontend Match Centre, Design System & A11y (M7 + Preferences)
 

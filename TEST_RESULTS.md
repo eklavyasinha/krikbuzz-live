@@ -20,13 +20,16 @@ Status key: **PASS** (executed and passed) · **FAIL** (executed and failed) · 
 
 ---
 
-## Executed Local Automated Suite (2026-12-24 18:37 IST)
+## Executed Local Automated Suite (2026-12-24 18:44 IST)
 
 - **Command:** `npm run typecheck && npm run build && npm test`
   - `tsc --noEmit`: **PASS** (0 errors)
   - `tsc` build: **PASS**
-  - `vitest run`: **PASS** (`6/6` test files, `20/20` tests in `1.92s`)
+  - `vitest run`: **PASS** (`10/10` test files, `34/34` tests in `2.95s` across local PGlite + mock providers)
+- **Live Gemini API Verification (`gemini-3.5-flash-lite`):**
+  - Moderation benign & abusive tests: **PASS** (`m1` allowed `source: ai`; `m2` blocked `source: ai`)
+  - Ask grounding & refusal tests: **PASS** (`a1` grounded exact score `6 runs`; `a2` refused tournament prediction)
 - **Command:** `npm run db:init` (Supabase Free PostgreSQL)
-  - **PASS** (`001_init.sql` applied; `EXPLAIN` verified `Index Only Scan using uq_balls_match_seq`)
+  - **PASS** (`001_init.sql` + `002_core_features.sql` applied; `EXPLAIN` verified `Index Only Scan using uq_balls_match_seq`)
 - **Command:** `npm audit --omit=dev`
-  - **PASS** (`found 0 vulnerabilities` after upgrading `zod` to `^4.x`)
+  - **PASS** (`found 0 vulnerabilities`)

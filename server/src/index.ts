@@ -4,11 +4,17 @@ import { loadEnv, type AppEnv } from './config/env.js';
 import { createDbPool, type DbPool } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { BallRepository } from './repositories/ballRepo.js';
+import { ChatRepository } from './repositories/chatRepo.js';
 import { SimulatorLockRepository } from './repositories/lockRepo.js';
 import { MatchRepository } from './repositories/matchRepo.js';
+import { PredictionRepository } from './repositories/predictionRepo.js';
 import { UserRepository } from './repositories/userRepo.js';
+import { AskMatchService } from './services/ai/ask.js';
 import { CommentaryService } from './services/ai/commentary.js';
+import { ChatModerationService } from './services/ai/moderation.js';
 import { createAiProvider } from './services/ai/provider.js';
+import { PredictionService } from './services/predictionService.js';
+import { RetentionService } from './services/retention.js';
 import { MatchSimulatorRunner } from './simulator/runner.js';
 import { SlidingWindowRateLimiter } from './utils/rateLimiter.js';
 import { createLogger } from './utils/logger.js';
@@ -24,6 +30,8 @@ export interface RunningServer {
   simulator: MatchSimulatorRunner;
   commentaryService: CommentaryService;
   userRepo: UserRepository;
+  predictionRepo: PredictionRepository;
+  chatRepo: ChatRepository;
   port: number;
   shutdown: () => Promise<void>;
 }
@@ -39,6 +47,8 @@ export async function startServer(
   const matchRepo = new MatchRepository(db);
   const ballRepo = new BallRepository(db);
   const lockRepo = new SimulatorLockRepository(db);
+  const predictionRepo = new PredictionRepository(db);
+  const chatRepo = new ChatRepository(db);
 
   await matchRepo.ensureDemoMatchSeeded();
 
@@ -66,7 +76,21 @@ export async function startServer(
 
   const wsHub = new MatchWsHub(matchRepo, ballRepo);
   const commentaryProvider = createAiProvider(env.AI_COMMENTARY_PROVIDER, env.GEMINI_API_KEY);
+  const moderationProvider = createAiProvider(env.AI_MODERATION_PROVIDER, env.GEMINI_API_KEY);
+  const askProvider = createAiProvider(env.AI_ASK_PROVIDER, env.GEMINI_API_KEY);
+
   const authIpLimiter = new SlidingWindowRateLimiter(30, 60_000);
+  const chatLimiter = new SlidingWindowRateLimiter(5, 10_000);
+  const askLimiter = new SlidingWindowRateLimiter(10, 60_000);
+
+  const predictionService = new PredictionService(predictionRepo, wsHub);
+  const moderationService = new ChatModerationService(
+    moderationProvider,
+    env.AI_MODERATION_MODEL,
+    2500
+  );
+  const askService = new AskMatchService(askProvider, env.AI_ASK_MODEL, 3000);
+  const retentionService = new RetentionService(db);
 
   let simulatorRef: MatchSimulatorRunner | null = null;
   const commentaryService = new CommentaryService(commentaryProvider, ballRepo, wsHub, {
@@ -79,10 +103,32 @@ export async function startServer(
 
   const simulator = new MatchSimulatorRunner(matchRepo, ballRepo, lockRepo, wsHub, commentaryService, {
     tickMs: env.SIMULATOR_TICK_MS,
+    hooks: {
+      onOverCompleted: async (info) => {
+        await predictionService.handleOverCompleted(info);
+      },
+      onInningsEnded: async (info) => {
+        await predictionService.handleInningsEnded({
+          matchId: info.matchId,
+          cycle: info.cycle,
+          innings: info.innings,
+          lastStartedOver: info.lastStartedOver,
+        });
+        if (info.innings === 2) {
+          void retentionService.pruneOldHistory(info.matchId).catch((err) => {
+            log.warn('Post-cycle retention cleanup failed', { err });
+          });
+        }
+      },
+    },
   });
   simulatorRef = simulator;
 
   await simulator.initializeFromDb();
+
+  if (env.NODE_ENV !== 'test') {
+    retentionService.startPeriodic();
+  }
 
   const app = createApp({
     env,
@@ -90,9 +136,15 @@ export async function startServer(
     userRepo,
     matchRepo,
     ballRepo,
+    predictionRepo,
+    chatRepo,
     wsHub,
     simulator,
+    moderationService,
+    askService,
     authIpLimiter,
+    chatLimiter,
+    askLimiter,
   });
 
   const httpServer = createServer(app);
@@ -132,7 +184,10 @@ export async function startServer(
     shuttingDown = true;
     log.info('Graceful shutdown initiated');
 
+    retentionService.stop();
     authIpLimiter.close();
+    chatLimiter.close();
+    askLimiter.close();
     await simulator.stop();
     await commentaryService.stop();
     await wsHub.close();
@@ -151,6 +206,8 @@ export async function startServer(
     simulator,
     commentaryService,
     userRepo,
+    predictionRepo,
+    chatRepo,
     port: actualPort,
     shutdown,
   };
