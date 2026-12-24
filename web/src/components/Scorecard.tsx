@@ -32,7 +32,11 @@ export const Scorecard = memo(function Scorecard({
         </span>
       </div>
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-        <MatchCharts innings={scorecard.innings} target={scorecard.target} />
+        <MatchCharts
+          innings={scorecard.innings}
+          target={scorecard.target}
+          teamAName={scorecard.winProbability?.teamAName}
+        />
 
         {[...scorecard.innings].reverse().map((inn) => (
           <div key={inn.innings} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

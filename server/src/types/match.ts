@@ -55,6 +55,8 @@ export interface BallEvent {
   scoreAfter: ScoreSnapshot;
   commentary: string | null;
   commentarySource?: CommentarySource;
+  commentaryProvider?: string | null;
+  commentaryModel?: string | null;
   createdAt: string;
 }
 

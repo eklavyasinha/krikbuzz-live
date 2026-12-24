@@ -16,6 +16,8 @@ export type WsOutboundEvent =
       seq: number;
       commentary: string;
       commentarySource: 'ai' | 'fallback';
+      commentaryProvider?: string | null;
+      commentaryModel?: string | null;
     }
   | {
       type: 'chat';

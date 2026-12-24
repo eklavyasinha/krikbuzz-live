@@ -278,7 +278,11 @@ export default function HomePage() {
                   (mobileTab === 'live' || mobileTab === 'predict' || mobileTab === 'chat') ? (
                     <>
                       {scorecard && scorecard.innings.length > 0 && (
-                        <MatchCharts innings={scorecard.innings} target={scorecard.target} />
+                        <MatchCharts
+                          innings={scorecard.innings}
+                          target={scorecard.target}
+                          teamAName={match.teams[0].name}
+                        />
                       )}
                       <BallFeed balls={balls} />
                     </>

@@ -6,6 +6,21 @@ import { useAuth } from '../hooks/useAuth';
 import { ApiError, api } from '../lib/api';
 import type { ChatMessageRecord } from '../lib/types';
 
+function getAvatarStyle(userId: string, isMine: boolean): string {
+  if (isMine) return 'initials-badge initials-badge--lime';
+  let sum = 0;
+  for (let i = 0; i < userId.length; i++) sum += userId.charCodeAt(i);
+  return sum % 2 === 0 ? 'initials-badge initials-badge--mar' : 'initials-badge initials-badge--blz';
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
+
 export function ChatPanel({
   matchId = 'demo',
   messages,
@@ -18,7 +33,7 @@ export function ChatPanel({
   const { user, token } = useAuth();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'error' | 'moderation'; text: string } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -33,15 +48,15 @@ export function ChatPanel({
 
     const trimmed = text.trim();
     if (!trimmed) {
-      setErrorMsg('Enter a message before sending.');
+      setNotice({ kind: 'error', text: 'Enter a message before sending.' });
       return;
     }
     if (trimmed.length > 500) {
-      setErrorMsg('Messages must be 500 characters or fewer.');
+      setNotice({ kind: 'error', text: 'Messages must be 500 characters or fewer.' });
       return;
     }
 
-    setErrorMsg(null);
+    setNotice(null);
     setSending(true);
     const tempId = `opt-chat-${Date.now()}`;
     const optimistic: ChatMessageRecord = {
@@ -70,13 +85,20 @@ export function ChatPanel({
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setText(trimmed);
       if (err instanceof ApiError) {
-        const retryHint =
-          err.status === 429 && err.retryAfterSeconds
-            ? ` Try again in ${err.retryAfterSeconds}s.`
-            : '';
-        setErrorMsg(`${err.message}${retryHint}`);
+        if (err.status === 422) {
+          setNotice({
+            kind: 'moderation',
+            text: err.message || 'Blocked by match safety moderation — please keep fan chat respectful.',
+          });
+        } else {
+          const retryHint =
+            err.status === 429 && err.retryAfterSeconds
+              ? ` Try again in ${err.retryAfterSeconds}s.`
+              : '';
+          setNotice({ kind: 'error', text: `${err.message}${retryHint}` });
+        }
       } else {
-        setErrorMsg('Could not send message. Please try again.');
+        setNotice({ kind: 'error', text: 'Could not send message. Please try again.' });
       }
     } finally {
       setSending(false);
@@ -114,39 +136,61 @@ export function ChatPanel({
             return (
               <div
                 key={m.id}
+                className="chat-bubble"
                 style={{
                   opacity: m.optimistic ? 0.65 : 1,
                   padding: '9px 11px',
                   borderRadius: 10,
                   background: isMine ? 'rgba(183, 227, 106, 0.08)' : 'var(--surface-1)',
                   border: '1px solid',
-                  borderColor: isMine ? 'rgba(183, 227, 106, 0.35)' : 'rgba(45, 59, 71, 0.7)',
+                  borderColor: isMine ? 'rgba(183, 227, 106, 0.35)' : 'rgba(41, 56, 69, 0.72)',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 9,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-                  <strong style={{ color: isMine ? 'var(--accent-lime)' : 'var(--accent-teal)' }}>
-                    {m.name}
-                  </strong>
-                  <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                    {m.optimistic
-                      ? 'sending…'
-                      : new Date(m.createdAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                  </span>
+                <span className={getAvatarStyle(m.userId, isMine)} aria-hidden="true">
+                  {getInitials(m.name)}
+                </span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                    <strong style={{ color: isMine ? 'var(--accent-lime)' : 'var(--team-mar)' }}>
+                      {m.name}
+                    </strong>
+                    <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                      {m.optimistic
+                        ? 'sending…'
+                        : new Date(m.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 13.5, marginTop: 2, wordBreak: 'break-word' }}>{m.text}</div>
                 </div>
-                <div style={{ fontSize: 13.5, marginTop: 3, wordBreak: 'break-word' }}>{m.text}</div>
               </div>
             );
           })
         )}
       </div>
 
-      <div className="panel-body" style={{ borderTop: '1px solid rgba(45, 59, 71, 0.8)' }}>
-        {errorMsg && (
-          <div className="alert alert--error" role="alert" style={{ marginBottom: 10 }}>
-            {errorMsg}
+      <div className="panel-body" style={{ borderTop: '1px solid rgba(41, 56, 69, 0.8)' }}>
+        {notice && (
+          <div
+            className={notice.kind === 'moderation' ? 'alert alert--moderation' : 'alert alert--error'}
+            role="alert"
+            style={{ marginBottom: 10 }}
+          >
+            {notice.kind === 'moderation' ? (
+              <>
+                <span className="mono" style={{ fontWeight: 700, flexShrink: 0 }}>
+                  [FILTERED]
+                </span>
+                <span>{notice.text}</span>
+              </>
+            ) : (
+              notice.text
+            )}
           </div>
         )}
 

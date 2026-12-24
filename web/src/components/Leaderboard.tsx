@@ -11,28 +11,39 @@ export const Leaderboard = memo(function Leaderboard({
   currentUserId?: string;
 }) {
   const prevRanksRef = useRef<Map<string, number>>(new Map());
-  const [improvedUsers, setImprovedUsers] = useState<Set<string>>(new Set());
+  const [rankMoves, setRankMoves] = useState<Map<string, 'up' | 'down'>>(new Map());
 
   useEffect(() => {
-    const nextImproved = new Set<string>();
+    const moves = new Map<string, 'up' | 'down'>();
     const nextMap = new Map<string, number>();
 
     for (const entry of entries) {
       const prevRank = prevRanksRef.current.get(entry.userId);
-      if (prevRank !== undefined && entry.rank < prevRank) {
-        nextImproved.add(entry.userId);
+      if (prevRank !== undefined && entry.rank !== prevRank) {
+        moves.set(entry.userId, entry.rank < prevRank ? 'up' : 'down');
       }
       nextMap.set(entry.userId, entry.rank);
     }
 
     prevRanksRef.current = nextMap;
-    if (nextImproved.size > 0) {
-      setImprovedUsers(nextImproved);
-      const timer = setTimeout(() => setImprovedUsers(new Set()), 1500);
-      return () => clearTimeout(timer);
+    if (moves.size > 0) {
+      setRankMoves(moves);
     }
-    return undefined;
   }, [entries]);
+
+  useEffect(() => {
+    if (rankMoves.size === 0) return;
+    const timer = setTimeout(() => setRankMoves(new Map()), 2000);
+    return () => clearTimeout(timer);
+  }, [rankMoves]);
+
+  const topThree = entries.slice(0, 3);
+  const podiumOrder =
+    topThree.length === 3
+      ? [topThree[1]!, topThree[0]!, topThree[2]!]
+      : topThree.length === 2
+        ? [topThree[1]!, topThree[0]!]
+        : [];
 
   return (
     <section className="panel" aria-label="Cycle prediction leaderboard">
@@ -45,77 +56,127 @@ export const Leaderboard = memo(function Leaderboard({
 
       {entries.length === 0 ? (
         <div className="panel-body" style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-          No predictions scored in this cycle yet. Lock in the next over to enter the standings.
+          No predictions scored in this cycle yet. Lock in the next over to claim #1.
         </div>
       ) : (
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Fan</th>
-                <th className="num">Exact</th>
-                <th className="num">Picks</th>
-                <th className="num">Pts</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.slice(0, 15).map((entry) => {
-                const isMe = entry.userId === currentUserId;
-                const movedUp = improvedUsers.has(entry.userId);
-                const rankColor =
+        <>
+          {podiumOrder.length >= 2 && (
+            <div
+              className="podium-grid tabular"
+              style={
+                podiumOrder.length === 2
+                  ? { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }
+                  : undefined
+              }
+              aria-label="Top standings podium"
+            >
+              {podiumOrder.map((entry) => {
+                const isFirst = entry.rank === 1;
+                const medalColor =
                   entry.rank === 1
-                    ? 'var(--accent-gold)'
+                    ? 'var(--team-blz)'
                     : entry.rank === 2
                       ? '#CFD8E3'
-                      : entry.rank === 3
-                        ? '#D99B66'
-                        : 'var(--text-secondary)';
+                      : '#D99B66';
                 return (
-                  <tr
+                  <div
                     key={entry.userId}
-                    className={movedUp ? 'rank-row-up' : undefined}
-                    style={{
-                      background: isMe ? 'rgba(183, 227, 106, 0.08)' : undefined,
-                    }}
+                    className={`podium-card${isFirst ? ' podium-card--first' : ''}`}
                   >
-                    <td className="mono" style={{ fontWeight: 700, color: rankColor }}>
-                      {entry.rank}
-                      {movedUp && (
-                        <span
-                          aria-label="Rank up"
-                          style={{ marginLeft: 4, fontSize: 10, color: 'var(--accent-lime)' }}
-                        >
-                          ▲
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ fontWeight: isMe ? 700 : 500 }}>
+                    <span className="mono" style={{ fontSize: 11, fontWeight: 700, color: medalColor }}>
+                      #{entry.rank}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
                       {entry.name}
-                      {isMe && (
-                        <span
-                          className="mono"
-                          style={{
-                            marginLeft: 6,
-                            fontSize: 10.5,
-                            color: 'var(--accent-lime)',
-                          }}
-                        >
-                          (You)
-                        </span>
-                      )}
-                    </td>
-                    <td className="num">{entry.exactCount}</td>
-                    <td className="num">{entry.predictions}</td>
-                    <td className="num" style={{ fontWeight: 700, color: 'var(--accent-lime)' }}>
-                      {entry.points}
-                    </td>
-                  </tr>
+                    </span>
+                    <span className="display-score" style={{ fontSize: isFirst ? 22 : 18, color: 'var(--accent-lime)' }}>
+                      {entry.points} <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>pts</span>
+                    </span>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          )}
+
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Fan</th>
+                  <th className="num">Exact</th>
+                  <th className="num">Picks</th>
+                  <th className="num">Pts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.slice(0, 15).map((entry) => {
+                  const isMe = entry.userId === currentUserId;
+                  const move = rankMoves.get(entry.userId);
+                  const rankColor =
+                    entry.rank === 1
+                      ? 'var(--team-blz)'
+                      : entry.rank === 2
+                        ? '#CFD8E3'
+                        : entry.rank === 3
+                          ? '#D99B66'
+                          : 'var(--text-secondary)';
+                  return (
+                    <tr
+                      key={entry.userId}
+                      className={move === 'up' ? 'rank-row-up' : undefined}
+                      style={{
+                        background: isMe ? 'rgba(183, 227, 106, 0.09)' : undefined,
+                      }}
+                    >
+                      <td className="mono" style={{ fontWeight: 700, color: rankColor }}>
+                        {entry.rank}
+                        {move === 'up' && (
+                          <span aria-label="Rank up" style={{ marginLeft: 4, fontSize: 10, color: 'var(--accent-lime)' }}>
+                            ▲
+                          </span>
+                        )}
+                        {move === 'down' && (
+                          <span aria-label="Rank down" style={{ marginLeft: 4, fontSize: 10, color: 'var(--error)' }}>
+                            ▼
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ fontWeight: isMe ? 700 : 500 }}>
+                        {entry.name}
+                        {isMe && (
+                          <span
+                            className="mono"
+                            style={{
+                              marginLeft: 6,
+                              fontSize: 10.5,
+                              color: 'var(--accent-lime)',
+                            }}
+                          >
+                            (You)
+                          </span>
+                        )}
+                      </td>
+                      <td className="num">{entry.exactCount}</td>
+                      <td className="num">{entry.predictions}</td>
+                      <td className="num" style={{ fontWeight: 700, color: 'var(--accent-lime)' }}>
+                        {entry.points}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </section>
   );

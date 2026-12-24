@@ -62,6 +62,26 @@ export interface InningsScorecard {
   sixes: number;
 }
 
+export interface PartnershipSummary {
+  runs: number;
+  balls: number;
+}
+
+export interface LastWicketSummary {
+  batter: string;
+  runs: number;
+  ballsFaced: number;
+  dismissal: string;
+  teamScore: string;
+}
+
+export interface WinProbabilityEstimate {
+  teamA: number;
+  teamB: number;
+  teamAName: string;
+  teamBName: string;
+}
+
 export interface MatchScorecardFacts {
   matchId: string;
   title: string;
@@ -75,6 +95,9 @@ export interface MatchScorecardFacts {
   currentScore: MatchSummary['score'];
   currentBatters: [string, string] | null;
   currentBowler: string | null;
+  currentPartnership: PartnershipSummary | null;
+  lastWicket: LastWicketSummary | null;
+  winProbability: WinProbabilityEstimate;
   recentBalls: BallEvent[];
   innings: InningsScorecard[];
 }
@@ -237,6 +260,83 @@ function buildInningsScorecard(
   };
 }
 
+export function computeWinProbability(
+  match: MatchSummary,
+  card1: InningsScorecard | null,
+  card2: InningsScorecard | null
+): WinProbabilityEstimate {
+  const teamAName = match.teams[0].name;
+  const teamBName = match.teams[1].name;
+  const inn1BattingTeam = card1?.battingTeam ?? teamAName;
+  const inn2BattingTeam =
+    card2?.battingTeam ?? (inn1BattingTeam === teamAName ? teamBName : teamAName);
+
+  const assignFromBatting = (
+    battingTeamName: string,
+    battingWinPct: number
+  ): WinProbabilityEstimate => {
+    const clamped = Math.max(0, Math.min(100, Math.round(battingWinPct)));
+    const teamA = battingTeamName === teamAName ? clamped : 100 - clamped;
+    return {
+      teamA,
+      teamB: 100 - teamA,
+      teamAName,
+      teamBName,
+    };
+  };
+
+  if (match.status === 'completed' && match.target !== null) {
+    if (match.score.runs >= match.target) {
+      return assignFromBatting(inn2BattingTeam, 100);
+    }
+    if (match.score.runs === match.target - 1) {
+      return { teamA: 50, teamB: 50, teamAName, teamBName };
+    }
+    return assignFromBatting(inn1BattingTeam, 100);
+  }
+
+  // Innings 1 (or innings break): project final total against T20 par benchmark (165 runs / 8.25 RPO)
+  if (match.currentInnings === 1 || match.target === null) {
+    const legalBalls = match.score.legalBalls;
+    const wicketsInHand = Math.max(0, 10 - match.score.wickets);
+    const inningsEnded = match.status === 'innings_break' || wicketsInHand === 0 || legalBalls >= 120;
+    const remainingOvers = inningsEnded ? 0 : Math.max(0, (120 - legalBalls) / 6);
+    const blendedRpo = legalBalls > 0 ? match.score.runRate * 0.6 + 8.25 * 0.4 : 8.25;
+    const wicketFactor = 0.55 + 0.045 * wicketsInHand;
+    const projectedTotal =
+      legalBalls === 0
+        ? 165
+        : match.score.runs + remainingOvers * blendedRpo * wicketFactor;
+    const z = (projectedTotal - 165) / 22;
+    const rawPct = 100 / (1 + Math.exp(-z));
+    return assignFromBatting(inn1BattingTeam, Math.max(4, Math.min(96, rawPct)));
+  }
+
+  // Innings 2 chase: evaluate remaining runs vs T20 resource-adjusted run expectation + rate momentum
+  const runsNeeded = Math.max(0, match.target - match.score.runs);
+  if (runsNeeded === 0) {
+    return assignFromBatting(inn2BattingTeam, 100);
+  }
+
+  const ballsLeft = Math.max(0, 120 - match.score.legalBalls);
+  const wicketsInHand = Math.max(0, 10 - match.score.wickets);
+  if (ballsLeft === 0 || wicketsInHand === 0) {
+    return runsNeeded === 1
+      ? { teamA: 50, teamB: 50, teamAName, teamBName }
+      : assignFromBatting(inn2BattingTeam, 0);
+  }
+
+  const rrr = (runsNeeded * 6) / ballsLeft;
+  const bayesianCrr = ((match.score.runs + 16.5) * 6) / (match.score.legalBalls + 12);
+  const expectedRemRuns =
+    165 * Math.pow(ballsLeft / 120, 0.78) * Math.pow(wicketsInHand / 10, 0.42);
+  const marginRuns = expectedRemRuns - runsNeeded;
+  const spreadScale = Math.max(10, 26 * Math.sqrt(ballsLeft / 120));
+  const z = marginRuns / spreadScale + (bayesianCrr - rrr) * 0.08;
+  const rawChasePct = 100 / (1 + Math.exp(-z));
+  return assignFromBatting(inn2BattingTeam, Math.max(4, Math.min(96, rawChasePct)));
+}
+
 export function computeMatchScorecardFacts(
   match: MatchSummary,
   cycleBalls: BallEvent[]
@@ -251,6 +351,7 @@ export function computeMatchScorecardFacts(
   if (card2) innings.push(card2);
 
   const activeBalls = match.currentInnings === 2 ? inn2Balls : inn1Balls;
+  const activeCard = match.currentInnings === 2 ? card2 : card1;
   let currentBatters: [string, string] | null = null;
   let currentBowler: string | null = null;
 
@@ -269,6 +370,41 @@ export function computeMatchScorecardFacts(
       ];
       currentBowler = postState.currentBowler;
     }
+  }
+
+  let currentPartnership: PartnershipSummary | null = null;
+  if (activeBalls.length > 0 && match.status === 'live') {
+    let lastWicketIdx = -1;
+    for (let i = activeBalls.length - 1; i >= 0; i--) {
+      if (activeBalls[i]!.wicket.isWicket) {
+        lastWicketIdx = i;
+        break;
+      }
+    }
+    const standBalls = activeBalls.slice(lastWicketIdx + 1);
+    let runs = 0;
+    let legalCount = 0;
+    for (const b of standBalls) {
+      runs += b.totalRuns;
+      if (b.legalBall) legalCount += 1;
+    }
+    currentPartnership = { runs, balls: legalCount };
+  }
+
+  let lastWicket: LastWicketSummary | null = null;
+  if (activeCard && activeCard.fallOfWickets.length > 0) {
+    const fow = activeCard.fallOfWickets[activeCard.fallOfWickets.length - 1]!;
+    const outBatter = activeCard.batters.find((b) => b.name === fow.batter);
+    const wicketLabel = fow.wicketType ? fow.wicketType.replace('_', ' ') : 'out';
+    lastWicket = {
+      batter: fow.batter,
+      runs: outBatter?.runs ?? 0,
+      ballsFaced: outBatter?.ballsFaced ?? 0,
+      dismissal:
+        outBatter?.dismissal ??
+        `${wicketLabel} b ${fow.bowler}`,
+      teamScore: `${fow.runs}/${fow.wicketNumber} (${fow.overs})`,
+    };
   }
 
   let requiredRuns: number | null = null;
@@ -291,6 +427,8 @@ export function computeMatchScorecardFacts(
     }
   }
 
+  const winProbability = computeWinProbability(match, card1, card2);
+
   return {
     matchId: match.id,
     title: match.title,
@@ -304,6 +442,9 @@ export function computeMatchScorecardFacts(
     currentScore: match.score,
     currentBatters,
     currentBowler,
+    currentPartnership,
+    lastWicket,
+    winProbability,
     recentBalls: cycleBalls.slice(-18),
     innings,
   };

@@ -24,6 +24,7 @@ flowchart LR
   end
   DB["Supabase Free PostgreSQL"]
   Gemini["Gemini API (Gemma 4 / Flash-Lite)"]
+  Groq["Groq API Failover (Qwen 3.8 / GPT-OSS)"]
 
   Client <-->|HTTPS / WSS| HTTP
   Client <-->|WSS| WSHub
@@ -31,8 +32,9 @@ flowchart LR
   Sim -->|TX: lock + seq + insert| DB
   Sim -->|Broadcast ball <1s| WSHub
   Sim -->|Async enqueue| AIQ
-  AIQ -->|Timeout + retry| Gemini
-  AIQ -->|UPDATE commentary| DB
+  AIQ -->|Primary| Gemini
+  AIQ -->|503/504/429 failover| Groq
+  AIQ -->|UPDATE commentary + provider| DB
   AIQ -->|Broadcast commentary| WSHub
   HTTP -->|Parameterized SQL| DB
   WSHub -->|Replay since=seq| DB
@@ -48,10 +50,10 @@ flowchart LR
 
 ## 3. Database Schema & Indexes
 
-Implemented in `server/db/migrations/001_init.sql` and `002_core_features.sql`:
+Implemented in `server/db/migrations/001_init.sql`, `002_core_features.sql`, and `003_commentary_provider.sql`:
 
 - `matches(id, title, status, cycle, current_innings, team_a, team_b, target, last_seq, score_runs, score_wickets, score_legal_balls, created_at, updated_at)`
-- `balls(..., CONSTRAINT uq_balls_match_seq UNIQUE (match_id, seq))`
+- `balls(..., commentary, commentary_source, commentary_provider, commentary_model, CONSTRAINT uq_balls_match_seq UNIQUE (match_id, seq))`
   - Indexes: `uq_balls_match_seq(match_id, seq)` for monotonic replay; `idx_balls_match_cycle_innings_over(match_id, cycle, innings, over)` for innings reconstruction & over scoring; `idx_balls_match_created_at(match_id, created_at)` for retention pruning.
 - `simulator_lock(match_id PRIMARY KEY, holder_id, acquired_at, heartbeat_at)`
   - Lease row with 15-second TTL ensures single-leader ball generation even across rolling deploys or Supavisor connection pooling (unlike session-level advisory locks).
@@ -84,7 +86,15 @@ Implemented in `server/src/simulator/engine.ts` and `runner.ts`:
 - **Format:** T20 (20 overs/innings, 10 wickets, 2 fictional squads of 11 players).
 - **Outcomes:** ~3.0% wide (+1 run, non-legal), ~1.5% no-ball (+1 run, non-legal), ~95.5% legal balls weighted as dot (33%), 1 (34%), 2 (8%), 3 (1%), 4 (13%), 6 (6%), wicket (5%).
 - **Simplifications (explicit):** Free-hit after no-ball, byes, leg-byes, and non-striker run-outs are omitted to keep rules unambiguous and clean; bowler consecutive-over rule is strictly enforced while the 4-over max relaxes only as a stall-prevention fallback.
-- **Restart recovery:** On boot, `reconstructInningsState` replays persisted `balls` for the active `(cycle, innings)` to rebuild exact score, striker/non-striker, and bowler overs while keeping `seq` monotonic across cycles.
+- **Restart recovery:** On boot, `reconstructInningsState` replays persisted `balls` for the active `(cycle, innings)` to rebuild exact score, striker/non-striker, bowler overs, active partnership runs/balls (`currentPartnership`), and last wicket summary (`lastWicket`) while keeping `seq` monotonic across cycles.
+
+### Honest Win Probability Model (`computeWinProbability`, labeled Est.)
+
+Computed deterministically in `server/src/services/matchStats.ts` strictly from persisted match/ball telemetry (zero fabricated probabilities):
+
+- **Completed match:** Returns `100` / `0` for winner (`50` / `50` on tie).
+- **1st Innings (or Innings Break):** Projects innings total against a 20-over T20 par benchmark (`165` runs / `8.25` RPO), weighted by remaining overs and wickets in hand (`wicketFactor = 0.55 + 0.045 * wicketsInHand`, `blendedRpo = 0.6 * CRR + 0.4 * 8.25`), then maps `(projectedTotal - 165) / 22` through a logistic sigmoid clamped to `[4, 96]`.
+- **2nd Innings Chase:** Computes expected remaining scoring capacity from T20 ball/wicket resources (`expectedRemRuns = 165 * (ballsLeft / 120)^0.78 * (wicketsInHand / 10)^0.42`), normalized spread `sd = max(10, 26 * sqrt(ballsLeft / 120))`, and Bayesian-smoothed rate gap `((score.runs + 16.5) * 6 / (legalBalls + 12) - RRR) * 0.08`, mapped via logistic sigmoid `1 / (1 + exp(-z))` clamped to `[4, 96]`.
 
 ---
 
@@ -93,17 +103,28 @@ Implemented in `server/src/simulator/engine.ts` and `runner.ts`:
 Implemented in `server/src/services/ai/*`:
 
 - Balls persist and broadcast immediately with `commentary: null`.
-- `CommentaryService` enqueues an async task into `QuotaAwareAiQueue`, prioritizing healthy `gemma-4-26b-a4b-it` before `gemma-4-31b-it` (using rolling transient-failure streaks and adaptive cooldowns `[0s, 2.5s, 8s, 20s]`), enforcing RPM spacing (`AI_COMMENTARY_RPM=28`, within each Gemma 4 model's 30 RPM / 16K TPM / 14.4K RPD limit), `12,000 ms` request timeout with `ThinkingLevel.MINIMAL`, single backoff retry (`1,500–2,100 ms` jittered) on transient `503`/`504` spikes, `60s` cooldown on `429`, and dropping stale tasks > 12 balls behind live.
-- Compact delivery prompt keeps input tokens ~`63` tokens/call (`~1,800 TPM` at 28 req/min, safely under `16K TPM`). `validateCommentaryOutput` rejects multiline/overlong output or mismatched scores/wickets.
-- On timeout, error, validation failure, or missing key, deterministic `buildFallbackCommentary` writes `commentary_source = 'fallback'`. Fallback lines are never labeled AI-generated.
+- `CommentaryService` enqueues async work into `QuotaAwareAiQueue` across **independent per-provider rate pools**:
+  1. **Pool 1 (Primary — Gemini Gemma):** `gemma-4-26b-a4b-it`, `gemma-4-31b-it` (`AI_COMMENTARY_RPM=28`, `12,000 ms` timeout, `ThinkingLevel.MINIMAL`, adaptive `[0s, 2.5s, 8s, 20s]` cooldowns on transient `502`/`503`/`504`).
+  2. **Pool 2 (Automatic Failover — Groq, active when `GROQ_API_KEY` is configured):** `qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b` (`AI_GROQ_RPM=25`, `8,000 ms` timeout via `GroqAiProvider` OpenAI-compatible HTTP client, with `reasoning_effort: 'low'` and `max_tokens >= 320` on `gpt-oss` models). Whenever Pool 1 throws `503`/`504`/timeout/`429` (or all Pool 1 models are cooling down), tasks fail over **immediately** to Pool 2's independent rate slot without waiting on Gemini backoff. When `GROQ_API_KEY` is absent, Pool 2 is omitted cleanly and single-provider jittered backoff retries apply.
+  3. **Last Resort (Deterministic Fallback):** `buildFallbackCommentary` writes `commentary_source = 'fallback'`, `commentary_provider = 'fallback'`, `commentary_model = null`. Fallback lines are never labeled AI-generated.
+- Every persisted ball & WebSocket `commentary` message records honest `commentarySource: 'ai' | 'fallback'` plus `commentaryProvider` and `commentaryModel`. Compact delivery prompts keep input size ~`63` tokens/call; `validateCommentaryOutput` rejects multiline/overlong lines or contradicted runs/wickets.
 - **Measured benchmarks:**
   - Baseline 600-ball / 30-min (`docs/ai-gate-report.json`, 18:37–19:07 IST): `234/600` AI (**39.0%**), `366/600` fallback (**61.0%**), `2,198 ms` avg AI latency (`gemma-4-26b-a4b-it`: `212` ok / `292` fail; `gemma-4-31b-it`: `22` ok / `368` fail).
-  - Post-optimization 200-ball (`docs/ai-gate-report-200.json`, 22:26–22:36 IST): `20/200` AI (**10.0%**), `180/200` fallback (**90.0%**), `1,872 ms` avg AI latency, `62.6` avg input tokens/call (`gemma-4-26b-a4b-it`: `20` ok / `108` fail; `gemma-4-31b-it`: `0` ok / `70` fail during peak evening upstream `503 UNAVAILABLE` / `504 DEADLINE_EXCEEDED` capacity load; only `4` rate limits).
+  - Post-optimization 200-ball Gemini-only (`docs/ai-gate-report-200.json`, 22:26–22:36 IST): `20/200` AI (**10.0%**), `180/200` fallback (**90.0%**), `1,872 ms` avg AI latency, `62.6` avg input tokens/call (`gemma-4-26b-a4b-it`: `20` ok / `108` fail; `gemma-4-31b-it`: `0` ok / `70` fail under peak evening `503`/`504` demand).
+  - Dual-provider 200-ball Gemini + Groq benchmark (`docs/ai-gate-report-groq-200.json`, 23:43–23:53 IST): `199/200` AI (**99.5%**), `1/200` fallback (**0.5%**), `439 ms` avg AI latency (`0` stale drops, `1` rate limit); `perProviderSuccess`: `groq = 175` (`qwen/qwen3.8-27b: 62`, `openai/gpt-oss-120b: 60`, `allam-2-7b: 44`, `openai/gpt-oss-20b: 9`), `gemini = 24` (`gemma-4-26b-a4b-it: 24`, `gemma-4-31b-it: 0`). *Free-tier quota note:* Groq free tier enforces `100` RPD + `8,000 TPM` per model (~`400` combined RPD across those 4 models), so sustained 24/7 traffic still relies on Gemma recovery + deterministic template fallback once Groq's daily cap is hit.
 - Chat moderation and Ask phrasing use `gemini-3.1-flash-lite` (15 RPM / 250K TPM / 500 RPD free-tier quota; observed `878 ms` sample latency vs `4,445 ms` on `gemini-3.5-flash-lite`); Ask computes ground-truth stats directly from stored Postgres balls and rejects any LLM rephrasing that introduces ungrounded numbers or swaps squad player names.
 
 ---
 
-## 7. What Breaks First at 100,000 Fans (Scaling Analysis)
+## 7. Frontend Design System (Broadcast Lower-Third)
+
+- **Tokens:** Void `#090F15`, canvas `#0E161E`, elevated cards `#141F29` / `#1A2835`, primary broadcast accent `#B7E36A` (lime), alert crimson `#E36B6B` (wickets/errors only), and team identity accents `MAR` teal `#36B6A0` (also boundary `4` chips) / `BLZ` gold `#E8B84E` (also boundary `6` chips). Zero glassmorphism, zero purple-blue gradients.
+- **Typography:** Self-hosted `.woff2` `Barlow Condensed` (display scores & uppercase headers), `Inter` (UI body), and `JetBrains Mono` (tabular telemetry counters & badges) loaded via `next/font/local` for 100% network-free Docker builds.
+- **Components & Motion:** Stadium-night broadcast Hero with diagonal team split and SVG pitch geometry, lower-third Chase/Innings strip, Win Probability estimate track, Crease battle cards (initials avatars, partnership/last-wicket, SR/Economy mini-bars), Last-10-Overs Momentum strip + Manhattan & Worm SVGs, over-grouped Broadcast Timeline, Over Challenge game tiles, Top-3 Podium Leaderboard with rank arrows, initials-avatar moderated Fan Chat, sticky mini-scorebar on scroll, and responsive `390×844` mobile 5-tab bottom bar (`prefers-reduced-motion` honored cleanly).
+
+---
+
+## 8. What Breaks First at 100,000 Fans (Scaling Analysis)
 
 - **Tested capacity:** Verified locally up to 50 concurrent WebSocket clients (`TEST_RESULTS.md`).
 - **Theoretical bottlenecks at 100,000 concurrent fans:**

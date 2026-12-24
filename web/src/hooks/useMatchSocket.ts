@@ -189,10 +189,22 @@ export function useMatchSocket(
           const seq = Number(payload.seq);
           const text = typeof payload.commentary === 'string' ? payload.commentary : null;
           const source = payload.commentarySource as 'ai' | 'fallback' | undefined;
+          const provider =
+            typeof payload.commentaryProvider === 'string' ? payload.commentaryProvider : undefined;
+          const model =
+            typeof payload.commentaryModel === 'string' ? payload.commentaryModel : undefined;
           if (text) {
             setBalls((prev) =>
               prev.map((b) =>
-                b.seq === seq ? { ...b, commentary: text, commentarySource: source ?? b.commentarySource } : b
+                b.seq === seq
+                  ? {
+                      ...b,
+                      commentary: text,
+                      commentarySource: source ?? b.commentarySource,
+                      commentaryProvider: provider ?? b.commentaryProvider,
+                      commentaryModel: model ?? b.commentaryModel,
+                    }
+                  : b
               )
             );
           }

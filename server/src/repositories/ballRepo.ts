@@ -34,6 +34,8 @@ interface BallRow {
   score_legal_balls: number;
   commentary: string | null;
   commentary_source: CommentarySource;
+  commentary_provider: string | null;
+  commentary_model: string | null;
   created_at: Date | string;
 }
 
@@ -69,6 +71,8 @@ function mapBallRow(row: BallRow): BallEvent {
     scoreAfter: buildScoreSnapshot(row.score_runs, row.score_wickets, row.score_legal_balls),
     commentary: row.commentary,
     commentarySource: row.commentary_source,
+    commentaryProvider: row.commentary_provider,
+    commentaryModel: row.commentary_model,
     createdAt: toIsoString(row.created_at),
   };
 }
@@ -123,21 +127,21 @@ export class BallRepository {
           runs_off_bat, extras_type, extras_runs, total_runs,
           is_wicket, wicket_type, player_out,
           score_runs, score_wickets, score_legal_balls,
-          commentary, commentary_source
+          commentary, commentary_source, commentary_provider, commentary_model
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8,
           $9, $10, $11, $12,
           $13, $14, $15, $16,
           $17, $18, $19,
           $20, $21, $22,
-          NULL, NULL
+          NULL, NULL, NULL, NULL
         )
         RETURNING seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
                   batter, non_striker, bowler, batting_team,
                   runs_off_bat, extras_type, extras_runs, total_runs,
                   is_wicket, wicket_type, player_out,
                   score_runs, score_wickets, score_legal_balls,
-                  commentary, commentary_source, created_at`,
+                  commentary, commentary_source, commentary_provider, commentary_model, created_at`,
         [
           id,
           input.matchId,
@@ -205,7 +209,7 @@ export class BallRepository {
               runs_off_bat, extras_type, extras_runs, total_runs,
               is_wicket, wicket_type, player_out,
               score_runs, score_wickets, score_legal_balls,
-              commentary, commentary_source, created_at
+              commentary, commentary_source, commentary_provider, commentary_model, created_at
        FROM balls
        WHERE match_id = $1 AND seq > $2
        ORDER BY seq ASC
@@ -238,7 +242,7 @@ export class BallRepository {
               runs_off_bat, extras_type, extras_runs, total_runs,
               is_wicket, wicket_type, player_out,
               score_runs, score_wickets, score_legal_balls,
-              commentary, commentary_source, created_at
+              commentary, commentary_source, commentary_provider, commentary_model, created_at
        FROM balls
        WHERE match_id = $1
        ORDER BY seq DESC
@@ -256,7 +260,7 @@ export class BallRepository {
                   runs_off_bat, extras_type, extras_runs, total_runs,
                   is_wicket, wicket_type, player_out,
                   score_runs, score_wickets, score_legal_balls,
-                  commentary, commentary_source, created_at
+                  commentary, commentary_source, commentary_provider, commentary_model, created_at
            FROM balls
            WHERE match_id = $1 AND cycle = $2 AND seq <= $3
            ORDER BY seq ASC`,
@@ -268,7 +272,7 @@ export class BallRepository {
                   runs_off_bat, extras_type, extras_runs, total_runs,
                   is_wicket, wicket_type, player_out,
                   score_runs, score_wickets, score_legal_balls,
-                  commentary, commentary_source, created_at
+                  commentary, commentary_source, commentary_provider, commentary_model, created_at
            FROM balls
            WHERE match_id = $1 AND cycle = $2
            ORDER BY seq ASC`,
@@ -288,7 +292,7 @@ export class BallRepository {
               runs_off_bat, extras_type, extras_runs, total_runs,
               is_wicket, wicket_type, player_out,
               score_runs, score_wickets, score_legal_balls,
-              commentary, commentary_source, created_at
+              commentary, commentary_source, commentary_provider, commentary_model, created_at
        FROM balls
        WHERE match_id = $1 AND cycle = $2 AND innings = $3
        ORDER BY seq ASC`,
@@ -301,13 +305,18 @@ export class BallRepository {
     matchId: string,
     seq: number,
     commentary: string,
-    source: 'ai' | 'fallback'
+    source: 'ai' | 'fallback',
+    provider: string | null = null,
+    model: string | null = null
   ): Promise<boolean> {
     const res = await this.db.query(
       `UPDATE balls
-       SET commentary = $3, commentary_source = $4
+       SET commentary = $3,
+           commentary_source = $4,
+           commentary_provider = $5,
+           commentary_model = $6
        WHERE match_id = $1 AND seq = $2`,
-      [matchId, seq, commentary, source]
+      [matchId, seq, commentary, source, provider, model]
     );
     return res.rowCount > 0;
   }
