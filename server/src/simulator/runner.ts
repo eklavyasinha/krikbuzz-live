@@ -31,6 +31,7 @@ export interface SimulatorHooks {
     innings: 1 | 2;
     lastStartedOver: number;
   }) => Promise<void>;
+  onRecover?: (matchId: string) => Promise<void>;
 }
 
 export interface SimulatorRunnerOptions {
@@ -57,6 +58,7 @@ export class MatchSimulatorRunner {
   private pendingTransition: 'to_innings_2' | 'to_next_cycle' | null = null;
   private stepping = false;
   private stopped = false;
+  private needsReconcile = false;
 
   constructor(
     private readonly matchRepo: MatchRepository,
@@ -153,6 +155,21 @@ export class MatchSimulatorRunner {
       lastSeq: this.latestSeq,
       score: `${recovered.runs}/${recovered.wickets}`,
     });
+    await this.runRecoverHook();
+  }
+
+  private async runRecoverHook(): Promise<void> {
+    if (!this.options.hooks?.onRecover) {
+      this.needsReconcile = false;
+      return;
+    }
+    try {
+      await this.options.hooks.onRecover(this.matchId);
+      this.needsReconcile = false;
+    } catch (err) {
+      this.needsReconcile = true;
+      log.error('onRecover hook failed', { matchId: this.matchId, err });
+    }
   }
 
   async start(): Promise<void> {
@@ -223,6 +240,8 @@ export class MatchSimulatorRunner {
 
       if (!this.state) {
         await this.initializeFromDb();
+      } else if (this.needsReconcile) {
+        await this.runRecoverHook();
       }
 
       if (this.pendingTransition) {
@@ -283,7 +302,10 @@ export class MatchSimulatorRunner {
             innings: delivery.innings,
             over: delivery.over,
           })
-          .catch((err) => log.error('onOverCompleted hook failed', { err }));
+          .catch((err) => {
+            this.needsReconcile = true;
+            log.error('onOverCompleted hook failed', { err });
+          });
       }
 
       if (delivery.inningsEnded) {
@@ -295,7 +317,10 @@ export class MatchSimulatorRunner {
               innings: delivery.innings,
               lastStartedOver: delivery.over,
             })
-            .catch((err) => log.error('onInningsEnded hook failed', { err }));
+            .catch((err) => {
+              this.needsReconcile = true;
+              log.error('onInningsEnded hook failed', { err });
+            });
         }
 
         if (delivery.innings === 1) {
@@ -347,6 +372,9 @@ export class MatchSimulatorRunner {
   }
 
   private async applyPendingTransition(): Promise<void> {
+    if (this.needsReconcile) {
+      await this.runRecoverHook();
+    }
     if (this.pendingTransition === 'to_innings_2') {
       const currentMatch = await this.matchRepo.findById(this.matchId);
       if (!currentMatch) return;

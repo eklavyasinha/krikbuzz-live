@@ -8,14 +8,27 @@ const CLEAR_ABUSE_PATTERNS: RegExp[] = [
   /\b(f+u+c+k\s+you|b+i+t+c+h|c+u+n+t|w+h+o+r+e|s+l+u+t|a+s+s+h+o+l+e|m+o+t+h+e+r+f+u+c+k+e+r)\b/i,
   /\b(n+i+g+g+[ae]r|f+a+g+g*o+t|k+i+k+e|p+a+k+i|c+h+i+n+k|r+e+t+a+r+d)\b/i,
   /\b(madarchod|behenchod|bhenchod|chutiya|gandu|randi|harami)\b/i,
-  /(https?:\/\/\S+){3,}/i, // Multi-link spam burst
   /(.)\1{14,}/i, // Extreme repeated-character spam
+];
+
+const SAFE_CRICKET_IDIOMS: RegExp[] = [
+  /\bchink\s+in\s+(?:the|their|his|her|its)?\s*(?:batting\s+|bowling\s+)?armou?r\b/gi,
 ];
 
 export function checkLocalAbuse(text: string): { abusive: boolean; reason?: string } {
   const normalized = text.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  const urlMatches = normalized.match(/https?:\/\/\S+/gi);
+  if (urlMatches && urlMatches.length >= 3) {
+    return { abusive: true, reason: 'Blocked by local spam filter' };
+  }
+
+  let sanitizedForIdioms = normalized;
+  for (const idiom of SAFE_CRICKET_IDIOMS) {
+    sanitizedForIdioms = sanitizedForIdioms.replace(idiom, ' ');
+  }
+
   for (const pattern of CLEAR_ABUSE_PATTERNS) {
-    if (pattern.test(normalized)) {
+    if (pattern.test(sanitizedForIdioms)) {
       return { abusive: true, reason: 'Blocked by local abuse filter' };
     }
   }

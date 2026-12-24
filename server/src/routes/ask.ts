@@ -49,7 +49,7 @@ export function createAskRouter(deps: {
         throw new AppError(429, 'ASK_RATE_LIMITED', 'Rate limit exceeded: max 10 questions/minute');
       }
 
-      const cycleBalls = await deps.ballRepo.getBallsForCycle(matchId, match.cycle);
+      const cycleBalls = await deps.ballRepo.getBallsForCycle(matchId, match.cycle, match.lastSeq);
       const facts = computeMatchScorecardFacts(match, cycleBalls);
       const answer = await deps.askService.answerQuestion(parsed.data.question, facts);
 

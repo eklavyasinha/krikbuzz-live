@@ -54,7 +54,14 @@ export function createSimulateRouter(deps: {
         } else if (action === 'pause') {
           deps.simulator.pause();
         } else {
-          await deps.simulator.step();
+          const stepped = await deps.simulator.step();
+          if (!stepped) {
+            throw new AppError(
+              409,
+              'SIMULATE_STEP_SKIPPED',
+              'Simulation step did not execute because another tick or lock is active'
+            );
+          }
         }
 
         res.status(200).json({

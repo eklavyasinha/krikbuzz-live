@@ -19,6 +19,7 @@ const PROMPT_INJECTION_OR_OUT_OF_SCOPE_PATTERNS: RegExp[] = [
 ];
 
 const ALL_SQUAD_PLAYERS = [...DEMO_TEAM_A.players, ...DEMO_TEAM_B.players].map((p) => p.name);
+const GENERIC_PLAYER_TOKENS = new Set(['merchant']);
 
 export function extractNumericTokens(text: string): string[] {
   const matches = text.match(/\b\d+(?:\.\d+)?\b/g);
@@ -32,17 +33,11 @@ function addAllowedNumber(set: Set<string>, n: number | null | undefined): void 
   if (!Number.isInteger(n)) {
     set.add(n.toFixed(1));
     set.add(n.toFixed(2));
-    const [whole, frac] = n.toFixed(2).split('.');
-    if (whole) set.add(whole);
-    if (frac) {
-      set.add(frac);
-      set.add(String(Number(frac)));
-    }
   }
 }
 
 function collectAllowedNumbersFromFacts(facts: MatchScorecardFacts): Set<string> {
-  const set = new Set<string>(['1', '2', '3', '4', '6', '10', '20', '120']);
+  const set = new Set<string>();
   addAllowedNumber(set, facts.cycle);
   addAllowedNumber(set, facts.currentInnings);
   addAllowedNumber(set, facts.target);
@@ -100,6 +95,19 @@ function collectAllowedNumbersFromFacts(facts: MatchScorecardFacts): Set<string>
   return set;
 }
 
+export function collectAllowedNumbersFromSummary(factsSummary: string): Set<string> {
+  const set = new Set<string>();
+  for (const tok of extractNumericTokens(factsSummary)) {
+    set.add(tok);
+  }
+  const ovMatches = factsSummary.matchAll(/\b(\d+)\.([0-5])\s*(?:ov|overs?)\b/gi);
+  for (const m of ovMatches) {
+    if (m[1]) set.add(m[1]);
+    if (m[2]) set.add(m[2]);
+  }
+  return set;
+}
+
 export function verifyAnswerNumbersAgainstAllowed(
   answer: string,
   allowedNumbers: Set<string>
@@ -110,6 +118,53 @@ export function verifyAnswerNumbersAgainstAllowed(
       return false;
     }
   }
+  return true;
+}
+
+export function verifyPhrasedAnswerAgainstSummary(
+  phrased: string,
+  factsSummary: string
+): boolean {
+  const allowedFromSummary = collectAllowedNumbersFromSummary(factsSummary);
+  if (!verifyAnswerNumbersAgainstAllowed(phrased, allowedFromSummary)) {
+    return false;
+  }
+
+  const summaryLower = factsSummary.toLowerCase();
+  const phrasedLower = phrased.toLowerCase();
+  const expectedPlayers = ALL_SQUAD_PLAYERS.filter((p) =>
+    summaryLower.includes(p.toLowerCase())
+  );
+
+  for (const expected of expectedPlayers) {
+    if (!phrasedLower.includes(expected.toLowerCase())) {
+      return false;
+    }
+  }
+
+  const expectedSet = new Set(expectedPlayers);
+  for (const candidate of ALL_SQUAD_PLAYERS) {
+    if (expectedSet.has(candidate)) continue;
+    if (phrasedLower.includes(candidate.toLowerCase())) {
+      return false;
+    }
+    const parts = candidate.toLowerCase().split(' ');
+    for (const part of parts) {
+      if (
+        part.length >= 4 &&
+        !GENERIC_PLAYER_TOKENS.has(part) &&
+        new RegExp(`\\b${part}\\b`, 'i').test(phrased)
+      ) {
+        const sharedWithExpected = expectedPlayers.some((ep) =>
+          ep.toLowerCase().split(' ').includes(part)
+        );
+        if (!sharedWithExpected) {
+          return false;
+        }
+      }
+    }
+  }
+
   return true;
 }
 
@@ -147,11 +202,18 @@ export function evaluateAskDeterministically(
   }
 
   const allAllowed = collectAllowedNumbersFromFacts(facts);
-  const currentCard =
-    facts.innings.find((i) => i.innings === facts.currentInnings) ??
-    facts.innings[facts.innings.length - 1];
+  const activeCard = facts.innings.find((i) => i.innings === facts.currentInnings) ?? null;
+  const requestedInnings: 1 | 2 | null =
+    /\b(innings\s*1|1st\s*innings|first\s*innings)\b/i.test(ql)
+      ? 1
+      : /\b(innings\s*2|2nd\s*innings|second\s*innings)\b/i.test(ql)
+        ? 2
+        : null;
+  const targetCard = requestedInnings
+    ? (facts.innings.find((i) => i.innings === requestedInnings) ?? null)
+    : activeCard;
 
-  if (!currentCard || facts.innings.length === 0) {
+  if (facts.innings.length === 0) {
     return {
       kind: 'answered',
       answer: `Cycle ${facts.cycle} is at 0/0 after 0.0 overs; no balls have been bowled in this cycle yet.`,
@@ -180,7 +242,7 @@ export function evaluateAskDeterministically(
     if (battingEntries.length === 0 && bowlingEntries.length === 0) {
       return {
         kind: 'refused',
-        answer: `${mentionedPlayer} has not batted or bowled yet in Cycle ${facts.cycle} (current score ${currentCard.score.runs}/${currentCard.score.wickets} in ${currentCard.score.overs} overs).`,
+        answer: `${mentionedPlayer} has not batted or bowled yet in Cycle ${facts.cycle} (current Innings ${facts.currentInnings} score ${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs).`,
       };
     }
 
@@ -205,92 +267,198 @@ export function evaluateAskDeterministically(
     };
   }
 
+  // Helper when targetCard has no balls yet (e.g. empty Innings 2 at 0/0 or requested innings 2 during innings 1)
+  const emptyTargetInningsAnswer = (): DeterministicAskResult => {
+    const innNum = requestedInnings ?? facts.currentInnings;
+    if (innNum === 2 && facts.currentInnings === 1) {
+      return {
+        kind: 'refused',
+        answer: `Cycle ${facts.cycle} Innings 2 has not started yet (Innings 1 score: ${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs).`,
+      };
+    }
+    const ans = `Cycle ${facts.cycle} Innings ${innNum} is at 0/0 after 0.0 overs; no balls have been bowled in Innings ${innNum} yet.`;
+    return {
+      kind: 'answered',
+      answer: ans,
+      factsSummary: ans,
+      allowedNumbers: allAllowed,
+    };
+  };
+
   // 2. Top scorer / leading batter
   if (/(top\s*scorer|most\s*runs|highest\s*(run|score|scorer)|leading\s*(batter|batsman|scorer))/i.test(ql)) {
-    const allBatters = facts.innings.flatMap((inn) =>
-      inn.batters.map((b) => ({ ...b, innings: inn.innings, team: inn.battingTeam }))
+    if (!targetCard) {
+      return emptyTargetInningsAnswer();
+    }
+    const sorted = [...targetCard.batters].sort(
+      (a, b) => b.runs - a.runs || a.ballsFaced - b.ballsFaced
     );
-    if (allBatters.length === 0) {
+    const top = sorted[0];
+    if (!top) {
       return { kind: 'refused', answer: STANDARD_REFUSAL };
     }
-    const scopeBatters =
-      ql.includes('innings 1') || ql.includes('first innings')
-        ? allBatters.filter((b) => b.innings === 1)
-        : currentCard.batters.map((b) => ({
-            ...b,
-            innings: currentCard.innings,
-            team: currentCard.battingTeam,
-          }));
-    const pool = scopeBatters.length > 0 ? scopeBatters : allBatters;
-    const sorted = [...pool].sort((a, b) => b.runs - a.runs || a.ballsFaced - b.ballsFaced);
-    const top = sorted[0]!;
-    const ans = `In Cycle ${facts.cycle} Innings ${top.innings}, ${top.name} (${top.team}) is the top scorer with ${top.runs} runs off ${top.ballsFaced} balls (${top.fours} fours, ${top.sixes} sixes, SR ${top.strikeRate}).`;
+    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${top.name} (${targetCard.battingTeam}) is the top scorer with ${top.runs} runs off ${top.ballsFaced} balls (${top.fours} fours, ${top.sixes} sixes, SR ${top.strikeRate}).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
   // 3. Best bowler / most wickets
   if (/(best\s*bowler|top\s*bowler|most\s*wickets|leading\s*wicket|bowling\s*figures)/i.test(ql)) {
-    const sorted = [...currentCard.bowlers].sort(
+    if (!targetCard) {
+      return emptyTargetInningsAnswer();
+    }
+    const sorted = [...targetCard.bowlers].sort(
       (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
     );
     const top = sorted[0];
     if (!top) {
       return { kind: 'refused', answer: STANDARD_REFUSAL };
     }
-    const ans = `In Cycle ${facts.cycle} Innings ${currentCard.innings}, ${top.name} leads the bowling figures with ${top.wickets} wicket(s) for ${top.runsConceded} runs in ${top.overs} overs (economy ${top.economy}).`;
+    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${top.name} leads the bowling figures with ${top.wickets} wicket(s) for ${top.runsConceded} runs in ${top.overs} overs (economy ${top.economy}).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
   // 4. Target / required rate / chase
   if (/(target|required|need\s+to\s+win|chase|rrr|how\s+many\s+more)/i.test(ql)) {
-    if (facts.currentInnings === 1 || facts.target === null) {
-      const ans = `Cycle ${facts.cycle} is currently in Innings 1 (${currentCard.battingTeam} ${currentCard.score.runs}/${currentCard.score.wickets} in ${currentCard.score.overs} overs), so no chase target is set yet.`;
+    const inn1Card = facts.innings.find((i) => i.innings === 1) ?? null;
+    if (facts.status === 'innings_break') {
+      if (facts.target === null) {
+        return { kind: 'refused', answer: STANDARD_REFUSAL };
+      }
+      const inn1Prefix = inn1Card
+        ? `${inn1Card.battingTeam} finished Innings 1 at ${inn1Card.score.runs}/${inn1Card.score.wickets} in ${inn1Card.score.overs} overs. `
+        : '';
+      const chaseDetail =
+        facts.requiredRuns !== null && facts.ballsRemaining !== null
+          ? ` Chasing side needs ${facts.requiredRuns} runs from ${facts.ballsRemaining} balls (RRR ${facts.requiredRunRate ?? 0}).`
+          : '';
+      const ans = `Cycle ${facts.cycle} is at the innings break: ${inn1Prefix}Innings 2 target is ${facts.target}.${chaseDetail}`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
-    const ans = `Cycle ${facts.cycle} Innings 2 target is ${facts.target}. ${currentCard.battingTeam} is at ${currentCard.score.runs}/${currentCard.score.wickets} (${currentCard.score.overs} overs), needing ${facts.requiredRuns} runs from ${facts.ballsRemaining} balls (RRR ${facts.requiredRunRate ?? 0}).`;
+
+    if (facts.currentInnings === 1 || facts.target === null) {
+      const scoreText = inn1Card
+        ? `${inn1Card.battingTeam} ${inn1Card.score.runs}/${inn1Card.score.wickets} in ${inn1Card.score.overs} overs`
+        : `${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs`;
+      const ans = `Cycle ${facts.cycle} is currently in Innings 1 (${scoreText}), so no chase target is set yet.`;
+      return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
+    }
+
+    const chasingTeam =
+      activeCard?.battingTeam ?? inn1Card?.bowlingTeam ?? 'Chasing side';
+    const chasingScore = activeCard ? activeCard.score : facts.currentScore;
+    if (facts.status === 'completed') {
+      const ans = `Cycle ${facts.cycle} Innings 2 target was ${facts.target}. ${chasingTeam} finished at ${chasingScore.runs}/${chasingScore.wickets} (${chasingScore.overs} overs).`;
+      return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
+    }
+    const needDetail =
+      facts.requiredRuns !== null && facts.ballsRemaining !== null
+        ? `, needing ${facts.requiredRuns} runs from ${facts.ballsRemaining} balls (RRR ${facts.requiredRunRate ?? 0})`
+        : '';
+    const ans = `Cycle ${facts.cycle} Innings 2 target is ${facts.target}. ${chasingTeam} is at ${chasingScore.runs}/${chasingScore.wickets} (${chasingScore.overs} overs)${needDetail}.`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
-  // 5. Last over / previous over
-  if (/(last\s*over|previous\s*over|recent\s*over)/i.test(ql)) {
-    const lastOv = currentCard.overTotals[currentCard.overTotals.length - 1];
-    if (!lastOv) {
-      return { kind: 'refused', answer: STANDARD_REFUSAL };
+  // 5. Current over vs last/previous completed over
+  if (/(current\s*over|this\s*over|last\s*over|previous\s*over|recent\s*over)/i.test(ql)) {
+    if (!targetCard || targetCard.overTotals.length === 0) {
+      return emptyTargetInningsAnswer();
     }
-    const ans = `In Cycle ${facts.cycle} Innings ${currentCard.innings}, Over ${lastOv.over} produced ${lastOv.runs} run(s) and ${lastOv.wickets} wicket(s).`;
+
+    const cardIsComplete =
+      (targetCard.innings === 1 &&
+        (facts.currentInnings === 2 ||
+          facts.status === 'innings_break' ||
+          facts.status === 'completed')) ||
+      (targetCard.innings === 2 && facts.status === 'completed') ||
+      targetCard.score.legalBalls >= 120 ||
+      targetCard.score.wickets >= 10;
+
+    const latestOver = targetCard.overTotals[targetCard.overTotals.length - 1]!;
+    const latestOverComplete =
+      cardIsComplete || targetCard.score.legalBalls >= latestOver.over * 6;
+
+    if (/(current\s*over|this\s*over)/i.test(ql)) {
+      const stateLabel = latestOverComplete ? 'completed' : 'in progress';
+      const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, Over ${latestOver.over} (${stateLabel}) has produced ${latestOver.runs} run(s) and ${latestOver.wickets} wicket(s).`;
+      return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
+    }
+
+    const completedOver = latestOverComplete
+      ? latestOver
+      : targetCard.overTotals[targetCard.overTotals.length - 2];
+
+    if (!completedOver) {
+      return {
+        kind: 'refused',
+        answer: `No completed over yet in Cycle ${facts.cycle} Innings ${targetCard.innings} (Over ${latestOver.over} is still in progress).`,
+      };
+    }
+
+    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, the most recently completed over (Over ${completedOver.over}) produced ${completedOver.runs} run(s) and ${completedOver.wickets} wicket(s).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
   // 6. Boundaries / sixes / fours / extras
   if (/(sixes|fours|boundaries|extras|wides|no.?balls)/i.test(ql)) {
-    const ans = `In Cycle ${facts.cycle} Innings ${currentCard.innings}, ${currentCard.battingTeam} has hit ${currentCard.fours} fours and ${currentCard.sixes} sixes, with ${currentCard.extras.total} extras (${currentCard.extras.wides} wides, ${currentCard.extras.noBalls} no-balls).`;
+    if (!targetCard) {
+      return emptyTargetInningsAnswer();
+    }
+    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${targetCard.battingTeam} has hit ${targetCard.fours} fours and ${targetCard.sixes} sixes, with ${targetCard.extras.total} extras (${targetCard.extras.wides} wides, ${targetCard.extras.noBalls} no-balls).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
   // 7. Wickets / fall of wickets
   if (/(wickets|who\s+got\s+out|fall\s+of\s+wickets|dismissed)/i.test(ql)) {
-    if (currentCard.fallOfWickets.length === 0) {
-      const ans = `In Cycle ${facts.cycle} Innings ${currentCard.innings}, ${currentCard.battingTeam} has lost 0 wickets (${currentCard.score.runs}/0 in ${currentCard.score.overs} overs).`;
+    if (!targetCard) {
+      return emptyTargetInningsAnswer();
+    }
+    if (targetCard.fallOfWickets.length === 0) {
+      const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${targetCard.battingTeam} has lost 0 wickets (${targetCard.score.runs}/0 in ${targetCard.score.overs} overs).`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
-    const fows = currentCard.fallOfWickets
+    const fows = targetCard.fallOfWickets
       .slice(-3)
       .map((f) => `${f.wicketNumber}-${f.runs} (${f.batter}, ${f.overs} ov)`)
       .join(', ');
-    const ans = `Cycle ${facts.cycle} Innings ${currentCard.innings}: ${currentCard.score.wickets} wicket(s) fallen. Recent dismissals: ${fows}.`;
+    const ans = `Cycle ${facts.cycle} Innings ${targetCard.innings}: ${targetCard.score.wickets} wicket(s) fallen. Recent dismissals: ${fows}.`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
   // 8. Current batters / bowler / score / run rate
   if (/(score|runs|overs|run\s*rate|batting|bowling|crease|striker|status|summary|how\s+is)/i.test(ql)) {
-    const battersText = facts.currentBatters
-      ? ` At the crease: ${facts.currentBatters[0]} & ${facts.currentBatters[1]}; bowler: ${facts.currentBowler}.`
-      : '';
-    const targetText =
+    const chaseSuffix =
       facts.target !== null
-        ? ` Target: ${facts.target} (need ${facts.requiredRuns} off ${facts.ballsRemaining} balls).`
+        ? facts.requiredRuns !== null && facts.ballsRemaining !== null
+          ? ` Target: ${facts.target} (need ${facts.requiredRuns} off ${facts.ballsRemaining} balls).`
+          : ` Target: ${facts.target}.`
         : '';
-    const ans = `Cycle ${facts.cycle}, Innings ${currentCard.innings}: ${currentCard.battingTeam} is ${currentCard.score.runs}/${currentCard.score.wickets} in ${currentCard.score.overs} overs (RR ${currentCard.score.runRate}).${battersText}${targetText}`;
+
+    if (facts.status === 'innings_break' && requestedInnings !== 2) {
+      const inn1Card = facts.innings.find((i) => i.innings === 1) ?? targetCard;
+      if (inn1Card) {
+        const ans = `Cycle ${facts.cycle}, Innings break after Innings 1: ${inn1Card.battingTeam} finished ${inn1Card.score.runs}/${inn1Card.score.wickets} in ${inn1Card.score.overs} overs (RR ${inn1Card.score.runRate}).${chaseSuffix}`;
+        return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
+      }
+    }
+
+    if (!targetCard) {
+      if (requestedInnings === 2 && facts.currentInnings === 1) {
+        return emptyTargetInningsAnswer();
+      }
+      const chasingTeam = facts.innings[0]?.bowlingTeam ?? 'Chasing side';
+      const ans = `Cycle ${facts.cycle}, Innings 2: ${chasingTeam} is 0/0 in 0.0 overs (0 balls bowled in Innings 2 yet).${chaseSuffix}`;
+      return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
+    }
+
+    const showCrease =
+      targetCard.innings === facts.currentInnings &&
+      facts.status === 'live' &&
+      facts.currentBatters &&
+      facts.currentBowler;
+    const battersText = showCrease
+      ? ` At the crease: ${facts.currentBatters![0]} & ${facts.currentBatters![1]}; bowler: ${facts.currentBowler}.`
+      : '';
+    const ans = `Cycle ${facts.cycle}, Innings ${targetCard.innings}: ${targetCard.battingTeam} is ${targetCard.score.runs}/${targetCard.score.wickets} in ${targetCard.score.overs} overs (RR ${targetCard.score.runRate}).${battersText}${targetCard.innings === 2 || facts.status === 'innings_break' ? chaseSuffix : ''}`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -305,7 +473,8 @@ const ASK_PHRASE_SYSTEM_PROMPT = `You are a sports-desk cricket statistician.
 Rewrite the provided verified match fact into 1-2 clear, natural sentences answering the user's question.
 STRICT RULES:
 - Use ONLY numbers that appear in the provided verified fact.
-- NEVER invent, estimate, round, or calculate any new numbers.
+- Always keep every player's full name exactly as written in the verified fact.
+- NEVER invent, estimate, round, or calculate any new numbers, and NEVER mention any other player.
 - If the verified fact cannot answer the question, reply exactly: REFUSE`;
 
 export class AskMatchService {
@@ -374,7 +543,7 @@ export class AskMatchService {
     }
 
     // evalResult.kind === 'answered'
-    if (!this.provider || !evalResult.factsSummary || !evalResult.allowedNumbers) {
+    if (!this.provider || !evalResult.factsSummary) {
       return evalResult.answer;
     }
 
@@ -392,11 +561,11 @@ export class AskMatchService {
       if (
         phrased &&
         !/\bREFUSE\b/i.test(phrased) &&
-        verifyAnswerNumbersAgainstAllowed(phrased, evalResult.allowedNumbers)
+        verifyPhrasedAnswerAgainstSummary(phrased, evalResult.factsSummary)
       ) {
         return phrased;
       }
-      log.warn('Ask LLM phrasing failed numeric verification; returning deterministic answer');
+      log.warn('Ask LLM phrasing failed verification against verified summary; returning deterministic answer');
     } catch (err) {
       log.warn('Ask LLM phrasing timed out/failed; returning deterministic answer', { err });
     }

@@ -22,3 +22,12 @@ Maintain chronologically from Day 1 for the 15–20 minute AI walkthrough.
 
 6. **Local `@electric-sql/pglite` Fallback Strictly Scoped to Non-Production**
    - **Why:** Enables executing real PostgreSQL SQL migrations, `UNIQUE` constraint checks, `FOR UPDATE` transactions, and `EXPLAIN` index plans locally before `DATABASE_URL` is configured, while `loadEnv` strictly forbids running PGlite when `NODE_ENV=production`.
+
+7. **Next.js 15 Static Export (`output: 'export'`) Served from Express (`web/out`)**
+   - **Why:** Eliminates running a second Node server process inside Render Free's 512 MB RAM budget, removes cross-origin CORS/WS split issues, and keeps initial `/` First Load JS at `116 kB`. Next.js dev server on `:3000` still proxies to `:4000` for hot-reload local development.
+
+8. **Prioritize `gemma-4-26b-a4b-it` Before `gemma-4-31b-it` with Honest 39% / 61% Measured Coverage**
+   - **Why:** The 600-ball / 30-minute live benchmark (`docs/ai-gate-report.json`) measured `212` successes / `292` failures on `gemma-4-26b-a4b-it` vs `22` successes / `368` failures on `gemma-4-31b-it` due to upstream `503 UNAVAILABLE` and `504 DEADLINE_EXCEEDED` spikes (`2,198 ms` avg latency). Putting `gemma-4-26b-a4b-it` first maximizes AI throughput while deterministic templates (`commentary_source: 'fallback'`) guarantee non-blocking 3-second delivery without mislabeling templates as AI.
+
+9. **Deterministic Facts First + Strict Summary/Player Attribution Verification for Ask the Match**
+   - **Why:** Even with `temperature: 0`, free-tier LLMs can swap player names or reuse team totals when summarizing JSON. Computing verified match facts deterministically from PostgreSQL (`ball`/`match` tables) and rejecting any phrased LLM output that introduces numbers absent from that specific fact summary or swaps/drops squad player names prevents hallucinated sports stats.

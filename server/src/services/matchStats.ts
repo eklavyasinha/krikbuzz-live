@@ -1,3 +1,4 @@
+import { reconstructInningsState } from '../simulator/engine.js';
 import {
   buildScoreSnapshot,
   computeRunRate,
@@ -250,19 +251,43 @@ export function computeMatchScorecardFacts(
   if (card2) innings.push(card2);
 
   const activeBalls = match.currentInnings === 2 ? inn2Balls : inn1Balls;
-  const latestActiveBall = activeBalls[activeBalls.length - 1];
+  let currentBatters: [string, string] | null = null;
+  let currentBowler: string | null = null;
+
+  if (activeBalls.length > 0 && match.status === 'live') {
+    const postState = reconstructInningsState(
+      match.id,
+      match.cycle,
+      match.currentInnings,
+      match.target,
+      activeBalls
+    );
+    if (!postState.isComplete) {
+      currentBatters = [
+        postState.battingSquad.players[postState.strikerIndex]!.name,
+        postState.battingSquad.players[postState.nonStrikerIndex]!.name,
+      ];
+      currentBowler = postState.currentBowler;
+    }
+  }
 
   let requiredRuns: number | null = null;
   let ballsRemaining: number | null = null;
   let requiredRunRate: number | null = null;
 
-  if (match.currentInnings === 2 && match.target !== null) {
-    requiredRuns = Math.max(0, match.target - match.score.runs);
-    ballsRemaining = Math.max(0, 120 - match.score.legalBalls);
-    if (requiredRuns > 0 && ballsRemaining > 0) {
-      requiredRunRate = Number(((requiredRuns * 6) / ballsRemaining).toFixed(2));
-    } else if (requiredRuns === 0) {
-      requiredRunRate = 0;
+  if (match.target !== null) {
+    if (match.currentInnings === 2) {
+      requiredRuns = Math.max(0, match.target - match.score.runs);
+      ballsRemaining = Math.max(0, 120 - match.score.legalBalls);
+      if (requiredRuns > 0 && ballsRemaining > 0) {
+        requiredRunRate = Number(((requiredRuns * 6) / ballsRemaining).toFixed(2));
+      } else if (requiredRuns === 0) {
+        requiredRunRate = 0;
+      }
+    } else if (match.status === 'innings_break') {
+      requiredRuns = match.target;
+      ballsRemaining = 120;
+      requiredRunRate = Number(((match.target * 6) / 120).toFixed(2));
     }
   }
 
@@ -277,10 +302,8 @@ export function computeMatchScorecardFacts(
     ballsRemaining,
     requiredRunRate,
     currentScore: match.score,
-    currentBatters: latestActiveBall
-      ? [latestActiveBall.batter, latestActiveBall.nonStriker]
-      : null,
-    currentBowler: latestActiveBall ? latestActiveBall.bowler : null,
+    currentBatters,
+    currentBowler,
     recentBalls: cycleBalls.slice(-18),
     innings,
   };

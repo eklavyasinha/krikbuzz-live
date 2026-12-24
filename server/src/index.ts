@@ -120,6 +120,9 @@ export async function startServer(
           });
         }
       },
+      onRecover: async (matchId) => {
+        await predictionService.reconcilePendingSettlements(matchId);
+      },
     },
   });
   simulatorRef = simulator;

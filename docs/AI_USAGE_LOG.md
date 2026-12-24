@@ -20,3 +20,16 @@ Honest log of AI assistance used during development, what was verified manually,
   - Built server (`dist/server/src/index.js`) verified at 3s tick cadence: 50-client WS fan-out `max=2ms` spread, `verify-live` reconnect replay passed, graceful `SIGTERM` shutdown passed.
   - Supabase Free PostgreSQL verified via `npm run db:init` (`001_init.sql` applied, `Index Only Scan using uq_balls_match_seq`).
   - Live Gemini/Gemma API inspection revealed `gemma-4-26b-a4b-it` / `gemma-4-31b-it` require `models.generateContent` with `ThinkingLevel.MINIMAL` (otherwise thinking exhausts `maxOutputTokens`) and Google API enforces `>=10000ms` server timeout (`400 INVALID_ARGUMENT` below 10s). Fixed in `server/src/services/ai/provider.ts` and started 600-ball / 30-min benchmark in background.
+
+## 2026-12-24 — Day 1 (Phase 2 Backend, Frontend UI, CodeRabbit PR #1 & 600-Ball Gate Completion)
+
+- **Tools used:** Antigravity agent (Gemini Hydrogen), `coderabbit_coderabbit` MCP (PR #1 review), built-in browser subagent (`http://127.0.0.1:4095`).
+- **What was built & checked:**
+  - Full M1–M6 REST/WS routes (`auth`, `predictions`, `leaderboard`, `chat`, `ask`, `scorecard`, `simulate`), M7 Next.js 15 static UI (`web/`), Supabase Free schema `002_core_features.sql`, and performance/security test suites.
+  - Completed the full 30-minute (`1,805,190 ms`) live 600-ball Gemma benchmark (`docs/ai-gate-report.json`): `234/600` AI (`39.0%`) vs `366/600` fallback (`61.0%`), `2,198 ms` avg AI latency, `31,808` input / `7,635` output tokens. Upstream free-tier load spikes (`503 UNAVAILABLE` and `504 DEADLINE_EXCEEDED`) heavily affected `gemma-4-31b-it` (`22` ok / `368` fail) far more than `gemma-4-26b-a4b-it` (`212` ok / `292` fail).
+- **Review & Browser Bugs Caught and Fixed:**
+  - **CodeRabbit PR #1 (19 findings):** Fixed `TRUST_PROXY_HOPS`, role-conflict seeding rejection, SQL tuple `(created_at, id)` chat cursor pagination & empty-missing-cursor behavior, `lastSeq`-bounded scorecard snapshots, `409 SIMULATE_STEP_SKIPPED`, benign cricket idiom exemption in moderation (`chink in ... armour`), 3-URL spam detection, cycle-filtered `predictions/me`, pre-leaderboard `prediction_result` broadcast, `reconcilePendingSettlements` recovery across simulator ticks/restarts, `innings_break`/empty-Innings-2 Ask handling, previous vs current over selection, and strict `factsSummary`-only number + player-attribution guards on Ask phrasing.
+  - **Browser E2E check:** Spotted slight clipping on the rightmost mobile `tabs-bar` tab (`Ask`); updated `.tabs-bar` on mobile to a 5-column equal grid in `web/src/app/globals.css`.
+- **Verified checks:**
+  - `npm run typecheck && npm run build && npm run build:web`: **PASS** (`116 kB` First Load JS on `/`).
+  - `npm test` (`vitest run`): **PASS** (`11/11` files, `40/40` tests in `3.23s`).

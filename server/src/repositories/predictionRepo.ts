@@ -365,20 +365,76 @@ export class PredictionRepository {
     return res.rowCount;
   }
 
-  async listUserPredictionsForCurrentCycle(
+  async listUserPredictionsForCycle(
     userId: string,
-    matchId: string
+    matchId: string,
+    cycle: number
   ): Promise<PredictionRecord[]> {
     const { rows } = await this.db.query<PredictionRow>(
-      `SELECT p.id, p.user_id, p.match_id, p.cycle, p.innings, p.over,
-              p.bucket, p.status, p.points, p.actual_runs, p.created_at, p.scored_at
-       FROM predictions p
-       JOIN matches m ON m.id = p.match_id AND m.cycle = p.cycle
-       WHERE p.user_id = $1 AND p.match_id = $2
-       ORDER BY p.innings ASC, p.over ASC`,
-      [userId, matchId]
+      `SELECT id, user_id, match_id, cycle, innings, over,
+              bucket, status, points, actual_runs, created_at, scored_at
+       FROM predictions
+       WHERE user_id = $1 AND match_id = $2 AND cycle = $3
+       ORDER BY innings ASC, over ASC`,
+      [userId, matchId, cycle]
     );
     return rows.map(mapPredictionRow);
+  }
+
+  async findPendingSettlementOvers(
+    matchId: string
+  ): Promise<Array<{ cycle: number; innings: 1 | 2; over: number }>> {
+    const { rows } = await this.db.query<{
+      cycle: number;
+      innings: 1 | 2;
+      over: number;
+    }>(
+      `SELECT DISTINCT p.cycle, p.innings, p.over
+       FROM predictions p
+       JOIN matches m ON m.id = p.match_id
+       WHERE p.match_id = $1
+         AND p.status = 'locked-in'
+         AND (
+           p.cycle < m.cycle
+           OR (p.cycle = m.cycle AND p.innings < m.current_innings)
+           OR (p.cycle = m.cycle AND p.innings = m.current_innings AND (m.status <> 'live' OR p.over < (FLOOR(m.score_legal_balls / 6)::int + 1)))
+         )
+       ORDER BY p.cycle ASC, p.innings ASC, p.over ASC`,
+      [matchId]
+    );
+    return rows;
+  }
+
+  async countBallsInOver(
+    matchId: string,
+    cycle: number,
+    innings: 1 | 2,
+    over: number
+  ): Promise<number> {
+    const { rows } = await this.db.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+       FROM balls
+       WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4`,
+      [matchId, cycle, innings, over]
+    );
+    return rows[0]?.cnt ?? 0;
+  }
+
+  async voidSingleOverPredictions(input: {
+    matchId: string;
+    cycle: number;
+    innings: 1 | 2;
+    over: number;
+  }): Promise<number> {
+    const res = await this.db.query(
+      `UPDATE predictions
+       SET status = 'void',
+           points = 0,
+           scored_at = NOW()
+       WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4 AND status = 'locked-in'`,
+      [input.matchId, input.cycle, input.innings, input.over]
+    );
+    return res.rowCount;
   }
 
   async getLeaderboard(matchId: string, limit = 100): Promise<LeaderboardEntry[]> {

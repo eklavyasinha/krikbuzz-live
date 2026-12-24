@@ -64,13 +64,21 @@ function findWebDistDir(): string | null {
 export function createApp(deps: AppDependencies): Express {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  app.set('trust proxy', deps.env.TRUST_PROXY_HOPS);
 
   app.use(
     helmet({
       contentSecurityPolicy: false,
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     })
   );
+
+  // Never allow stale browser/CDN caching of live match/ball/leaderboard API responses
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   const allowedOrigins = deps.env.CORS_ORIGIN.split(',')
     .map((o) => o.trim())
@@ -127,7 +135,7 @@ export function createApp(deps: AppDependencies): Express {
     })
   );
 
-  app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo, deps.predictionRepo));
+  app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo));
 
   app.use(
     '/api',
@@ -182,8 +190,25 @@ export function createApp(deps: AppDependencies): Express {
 
   const webDist = findWebDistDir();
   if (webDist) {
-    app.use(express.static(webDist, { extensions: ['html'] }));
+    app.use(
+      '/_next/static',
+      express.static(resolve(webDist, '_next/static'), {
+        maxAge: '365d',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(webDist, {
+        extensions: ['html'],
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(resolve(webDist, 'index.html'));
     });
   } else {

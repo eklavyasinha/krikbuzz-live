@@ -220,4 +220,69 @@ describe('Predictions, Leaderboard, Chat & Ask Integration Contract', () => {
       'stored ball-by-ball data'
     );
   });
+
+  it('handles missing chat cursor and identical-timestamp tuple pagination cleanly', async () => {
+    const missingCursorRes = await fetch(
+      `${baseUrl}/api/matches/demo/chat?before=00000000-0000-4000-8000-000000000000`
+    );
+    expect(missingCursorRes.status).toBe(200);
+    const missingBody = (await missingCursorRes.json()) as {
+      messages: unknown[];
+    };
+    expect(missingBody.messages).toEqual([]);
+
+    // Force all existing chat messages to an identical timestamp to verify (created_at, id) tie-breaking
+    await srv.db.query(`UPDATE chat_messages SET created_at = '2026-12-24T12:00:00.000Z'`);
+
+    const p1Res = await fetch(`${baseUrl}/api/matches/demo/chat?limit=2`);
+    expect(p1Res.status).toBe(200);
+    const p1 = (await p1Res.json()) as {
+      messages: Array<{ id: string; text: string }>;
+    };
+    expect(p1.messages.length).toBe(2);
+
+    const p2Res = await fetch(`${baseUrl}/api/matches/demo/chat?limit=2&before=${p1.messages[0]!.id}`);
+    expect(p2Res.status).toBe(200);
+    const p2 = (await p2Res.json()) as {
+      messages: Array<{ id: string; text: string }>;
+    };
+    expect(p2.messages.length).toBe(2);
+
+    const p3Res = await fetch(`${baseUrl}/api/matches/demo/chat?limit=2&before=${p2.messages[0]!.id}`);
+    expect(p3Res.status).toBe(200);
+    const p3 = (await p3Res.json()) as {
+      messages: Array<{ id: string; text: string }>;
+    };
+    expect(p3.messages.length).toBe(1);
+
+    const allIds = [...p1.messages, ...p2.messages, ...p3.messages].map((m) => m.id);
+    expect(new Set(allIds).size).toBe(5);
+  });
+
+  it('reconcilePendingSettlements scores an already-completed over missed before restart', async () => {
+    // Revert Fan Alpha's over 1 prediction back to 'locked-in' as if settlement hook crashed after balls persisted
+    await srv.db.query(
+      `UPDATE predictions
+       SET status = 'locked-in', points = NULL, actual_runs = NULL, scored_at = NULL
+       WHERE match_id = 'demo' AND cycle = 1 AND innings = 1 AND over = 1`
+    );
+
+    const beforeRes = await fetch(`${baseUrl}/api/matches/demo/predictions/me`, {
+      headers: { Authorization: `Bearer ${fanAToken}` },
+    });
+    const beforeJson = (await beforeRes.json()) as { predictions: Array<{ status: string }> };
+    expect(beforeJson.predictions[0]?.status).toBe('locked-in');
+
+    // Re-running initializeFromDb invokes the recovery hook cleanly
+    await srv.simulator.initializeFromDb();
+
+    const afterRes = await fetch(`${baseUrl}/api/matches/demo/predictions/me`, {
+      headers: { Authorization: `Bearer ${fanAToken}` },
+    });
+    const afterJson = (await afterRes.json()) as {
+      predictions: Array<{ status: string; points: number }>;
+    };
+    expect(afterJson.predictions[0]?.status).toBe('scored');
+    expect(afterJson.predictions[0]?.points).toBeGreaterThanOrEqual(0);
+  });
 });

@@ -67,9 +67,10 @@ export function createPredictionsRouter(deps: {
         throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${matchId}' not found`);
       }
 
-      const predictions = await deps.predictionRepo.listUserPredictionsForCurrentCycle(
+      const predictions = await deps.predictionRepo.listUserPredictionsForCycle(
         req.user!.id,
-        matchId
+        matchId,
+        openWindow.cycle
       );
 
       res.status(200).json({ openWindow, predictions });

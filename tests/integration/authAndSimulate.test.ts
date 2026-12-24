@@ -206,8 +206,48 @@ describe('Auth, Roles, Admin Seeding & Simulate Contract', () => {
       });
       expect(oldLogin.status).toBe(200);
       await s2.shutdown();
+
+      // Reboot attempting to re-seed the existing admin email as demo fan -> must fail closed
+      await expect(
+        startServer({
+          NODE_ENV: 'test',
+          PORT: '0',
+          DATABASE_URL: undefined,
+          DB_DRIVER: 'pglite',
+          PGLITE_DATA_DIR: dir,
+          SIMULATOR_ENABLED: 'false',
+          AI_COMMENTARY_PROVIDER: 'disabled',
+          ADMIN_EMAIL: 'other-admin@krikbuzz.test',
+          ADMIN_PASSWORD: 'AdminPassword123!',
+          DEMO_FAN_EMAIL: 'seed@krikbuzz.test',
+          DEMO_FAN_PASSWORD: 'FanPassword123!',
+          LOG_SILENT: 'true',
+        })
+      ).rejects.toThrow(/role/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('returns 409 SIMULATE_STEP_SKIPPED when leader lock is held by another runner', async () => {
+    await srv.db.query(
+      `INSERT INTO simulator_lock (match_id, holder_id, acquired_at, heartbeat_at)
+       VALUES ('demo', 'external-leader', NOW(), NOW())
+       ON CONFLICT (match_id) DO UPDATE SET holder_id = 'external-leader', acquired_at = NOW(), heartbeat_at = NOW()`
+    );
+
+    const skippedRes = await fetch(`${baseUrl}/api/matches/demo/simulate`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action: 'step' }),
+    });
+    expect(skippedRes.status).toBe(409);
+    const body = (await skippedRes.json()) as { error: { code: string } };
+    expect(body.error.code).toBe('SIMULATE_STEP_SKIPPED');
+
+    await srv.db.query(`DELETE FROM simulator_lock WHERE match_id = 'demo'`);
   });
 });

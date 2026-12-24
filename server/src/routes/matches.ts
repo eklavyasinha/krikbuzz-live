@@ -2,13 +2,12 @@ import { Router } from 'express';
 import { AppError } from '../middleware/errorHandler.js';
 import type { BallRepository } from '../repositories/ballRepo.js';
 import type { MatchRepository } from '../repositories/matchRepo.js';
-import type { PredictionRepository } from '../repositories/predictionRepo.js';
+import { resolveOpenWindowFromState } from '../repositories/predictionRepo.js';
 import { computeMatchScorecardFacts } from '../services/matchStats.js';
 
 export function createMatchesRouter(
   matchRepo: MatchRepository,
-  ballRepo: BallRepository,
-  predictionRepo?: PredictionRepository
+  ballRepo: BallRepository
 ): Router {
   const router = Router();
 
@@ -53,7 +52,7 @@ export function createMatchesRouter(
     }
   });
 
-  // Extension: full derived scorecard & open prediction window for match centre UI
+  // Extension: full derived scorecard & open prediction window from a consistent snapshot bounded by match.lastSeq
   router.get('/matches/:id/scorecard', async (req, res, next) => {
     try {
       const matchId = req.params.id;
@@ -62,11 +61,19 @@ export function createMatchesRouter(
         throw new AppError(404, 'MATCH_NOT_FOUND', `Match '${matchId}' not found`);
       }
 
-      const cycleBalls = await ballRepo.getBallsForCycle(matchId, match.cycle);
+      const cycleBalls = await ballRepo.getBallsForCycle(matchId, match.cycle, match.lastSeq);
       const scorecard = computeMatchScorecardFacts(match, cycleBalls);
-      const openWindow = predictionRepo
-        ? await predictionRepo.getOpenWindow(matchId)
-        : null;
+      const currentOver = Math.floor(match.score.legalBalls / 6) + 1;
+      const currentOverHasStarted = cycleBalls.some(
+        (b) => b.innings === match.currentInnings && b.over === currentOver
+      );
+      const openWindow = resolveOpenWindowFromState({
+        cycle: match.cycle,
+        status: match.status,
+        currentInnings: match.currentInnings,
+        scoreLegalBalls: match.score.legalBalls,
+        currentOverHasStarted,
+      });
 
       res.status(200).json({
         match,

@@ -197,7 +197,7 @@ export class BallRepository {
     matchId: string,
     sinceSeq: number,
     limit = BALLS_PAGE_LIMIT
-  ): Promise<{ balls: BallEvent[]; lastSeq: number; hasMore: boolean }> {
+  ): Promise<{ balls: BallEvent[]; lastSeq: number; hasMore: boolean; earliestSeq: number | null }> {
     const safeLimit = Math.min(Math.max(1, limit), BALLS_PAGE_LIMIT);
     const { rows } = await this.db.query<BallRow>(
       `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
@@ -217,7 +217,18 @@ export class BallRepository {
     const pageRows = hasMore ? rows.slice(0, safeLimit) : rows;
     const balls = pageRows.map(mapBallRow);
     const lastSeq = balls.length > 0 ? balls[balls.length - 1]!.seq : sinceSeq;
-    return { balls, lastSeq, hasMore };
+
+    // Report retention boundary when requested cursor precedes retained balls
+    let earliestSeq: number | null = null;
+    if (balls.length > 0 && balls[0]!.seq > sinceSeq + 1) {
+      const { rows: minRows } = await this.db.query<{ min_seq: number | null }>(
+        'SELECT MIN(seq)::int AS min_seq FROM balls WHERE match_id = $1',
+        [matchId]
+      );
+      earliestSeq = minRows[0]?.min_seq ?? null;
+    }
+
+    return { balls, lastSeq, hasMore, earliestSeq };
   }
 
   async getLatestBall(matchId: string): Promise<BallEvent | null> {
@@ -237,19 +248,32 @@ export class BallRepository {
     return rows[0] ? mapBallRow(rows[0]) : null;
   }
 
-  async getBallsForCycle(matchId: string, cycle: number): Promise<BallEvent[]> {
-    const { rows } = await this.db.query<BallRow>(
-      `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
-              batter, non_striker, bowler, batting_team,
-              runs_off_bat, extras_type, extras_runs, total_runs,
-              is_wicket, wicket_type, player_out,
-              score_runs, score_wickets, score_legal_balls,
-              commentary, commentary_source, created_at
-       FROM balls
-       WHERE match_id = $1 AND cycle = $2
-       ORDER BY seq ASC`,
-      [matchId, cycle]
-    );
+  async getBallsForCycle(matchId: string, cycle: number, maxSeq?: number): Promise<BallEvent[]> {
+    const { rows } = maxSeq !== undefined
+      ? await this.db.query<BallRow>(
+          `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+                  batter, non_striker, bowler, batting_team,
+                  runs_off_bat, extras_type, extras_runs, total_runs,
+                  is_wicket, wicket_type, player_out,
+                  score_runs, score_wickets, score_legal_balls,
+                  commentary, commentary_source, created_at
+           FROM balls
+           WHERE match_id = $1 AND cycle = $2 AND seq <= $3
+           ORDER BY seq ASC`,
+          [matchId, cycle, maxSeq]
+        )
+      : await this.db.query<BallRow>(
+          `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+                  batter, non_striker, bowler, batting_team,
+                  runs_off_bat, extras_type, extras_runs, total_runs,
+                  is_wicket, wicket_type, player_out,
+                  score_runs, score_wickets, score_legal_balls,
+                  commentary, commentary_source, created_at
+           FROM balls
+           WHERE match_id = $1 AND cycle = $2
+           ORDER BY seq ASC`,
+          [matchId, cycle]
+        );
     return rows.map(mapBallRow);
   }
 

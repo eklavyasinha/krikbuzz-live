@@ -68,20 +68,9 @@ export class ChatRepository {
     const safeLimit = Math.min(Math.max(1, input.limit), 100);
 
     if (input.before) {
-      const beforeDate = Date.parse(input.before);
-      let cutoffIso = !Number.isNaN(beforeDate) ? new Date(beforeDate).toISOString() : null;
-
-      if (!cutoffIso) {
-        const { rows: refRows } = await this.db.query<{ created_at: Date | string }>(
-          'SELECT created_at FROM chat_messages WHERE id = $1 AND match_id = $2',
-          [input.before, input.matchId]
-        );
-        if (refRows[0]) {
-          cutoffIso = toIsoString(refRows[0].created_at);
-        }
-      }
-
-      if (cutoffIso) {
+      const isIsoTimestamp = /^\d{4}-\d{2}-\d{2}T/.test(input.before) && !Number.isNaN(Date.parse(input.before));
+      if (isIsoTimestamp) {
+        const cutoffIso = new Date(Date.parse(input.before)).toISOString();
         const { rows } = await this.db.query<ChatRow>(
           `SELECT id, match_id, user_id, name, text, created_at
            FROM (
@@ -97,6 +86,24 @@ export class ChatRepository {
         );
         return rows.map(mapChatRow);
       }
+
+      // Message-ID cursor: resolve timestamp and ID tuple directly in SQL (missing/expired cursor returns [])
+      const { rows } = await this.db.query<ChatRow>(
+        `SELECT id, match_id, user_id, name, text, created_at
+         FROM (
+           SELECT c.id, c.match_id, c.user_id, u.name, c.text, c.created_at
+           FROM chat_messages c
+           JOIN users u ON u.id = c.user_id
+           JOIN chat_messages ref ON ref.id = $2 AND ref.match_id = $1
+           WHERE c.match_id = $1
+             AND (c.created_at < ref.created_at OR (c.created_at = ref.created_at AND c.id < ref.id))
+           ORDER BY c.created_at DESC, c.id DESC
+           LIMIT $3
+         ) page
+         ORDER BY created_at ASC, id ASC`,
+        [input.matchId, input.before, safeLimit]
+      );
+      return rows.map(mapChatRow);
     }
 
     const { rows } = await this.db.query<ChatRow>(

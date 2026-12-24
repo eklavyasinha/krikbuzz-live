@@ -48,13 +48,17 @@ flowchart LR
 
 ## 3. Database Schema & Indexes
 
-Implemented in `server/db/migrations/001_init.sql`:
+Implemented in `server/db/migrations/001_init.sql` and `002_core_features.sql`:
 
 - `matches(id, title, status, cycle, current_innings, team_a, team_b, target, last_seq, score_runs, score_wickets, score_legal_balls, created_at, updated_at)`
 - `balls(..., CONSTRAINT uq_balls_match_seq UNIQUE (match_id, seq))`
   - Indexes: `uq_balls_match_seq(match_id, seq)` for monotonic replay; `idx_balls_match_cycle_innings_over(match_id, cycle, innings, over)` for innings reconstruction & over scoring; `idx_balls_match_created_at(match_id, created_at)` for retention pruning.
 - `simulator_lock(match_id PRIMARY KEY, holder_id, acquired_at, heartbeat_at)`
   - Lease row with 15-second TTL ensures single-leader ball generation even across rolling deploys or Supavisor connection pooling (unlike session-level advisory locks).
+- `users(id, email UNIQUE, password_hash, name, role, created_at)`
+- `predictions(id, user_id, match_id, cycle, innings, over, bucket, status, points, actual_runs, created_at, scored_at)` with `UNIQUE (user_id, match_id, cycle, innings, over)` so duplicate submissions fail atomically with HTTP `409`.
+- `chat_messages(id, match_id, user_id, text, moderation_source, created_at)` indexed on `(match_id, created_at DESC, id DESC)` for deterministic cursor pagination.
+- `innings_summaries(id, match_id, cycle, innings, highlights, summary_source, created_at)` reserved for G2 (not yet activated until M1–M7 pass live).
 
 Sequence allocation happens inside `BallRepository.appendBallAtomic` via `SELECT last_seq FROM matches WHERE id = $1 FOR UPDATE`, inserting `seq = last_seq + 1`, and updating `matches` in the same transaction before any WebSocket broadcast occurs.
 
@@ -89,9 +93,11 @@ Implemented in `server/src/simulator/engine.ts` and `runner.ts`:
 Implemented in `server/src/services/ai/*`:
 
 - Balls persist and broadcast immediately with `commentary: null`.
-- `CommentaryService` enqueues an async task into `QuotaAwareAiQueue`, rotating configured Gemma models (`gemma-4-31b-it`, `gemma-4-26b-a4b-it`), enforcing RPM spacing, 4s timeout, single retry on alternate model with 60s `429` cooldown, and dropping stale tasks > 12 balls behind live.
+- `CommentaryService` enqueues an async task into `QuotaAwareAiQueue`, prioritizing `gemma-4-26b-a4b-it` before `gemma-4-31b-it`, enforcing RPM spacing (`AI_COMMENTARY_RPM=20`), `10,000 ms` request timeout (Google Gemini API enforces `>=10s` server deadlines) with `ThinkingLevel.MINIMAL`, single retry on alternate model with 60s `429` / 2s `503`/`504` cooldown, and dropping stale tasks > 12 balls behind live.
 - Prompt passes only structured JSON facts for the single delivery; `validateCommentaryOutput` rejects multiline/overlong output or mismatched scores/wickets.
 - On timeout, error, validation failure, or missing key, deterministic `buildFallbackCommentary` writes `commentary_source = 'fallback'`. Fallback lines are never labeled AI-generated.
+- **Measured 600-ball / 30-min live benchmark (`docs/ai-gate-report.json`):** `234/600` AI (**39.0%**), `366/600` fallback (**61.0%**), `2,198 ms` avg AI latency (`7.78` observed AI RPM). Upstream `503 UNAVAILABLE` and `504 DEADLINE_EXCEEDED` spikes caused the majority of fallbacks (`gemma-4-26b-a4b-it`: `212` ok / `292` fail; `gemma-4-31b-it`: `22` ok / `368` fail).
+- Chat moderation and Ask phrasing run on `gemini-3.5-flash-lite`; Ask computes ground-truth stats directly from stored Postgres balls and rejects any LLM rephrasing that introduces ungrounded numbers or swaps squad player names.
 
 ---
 

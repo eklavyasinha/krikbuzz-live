@@ -118,8 +118,9 @@ export class UserRepository {
     }
 
     if (existing.role !== input.role) {
-      await this.db.query('UPDATE users SET role = $2 WHERE id = $1', [existing.id, input.role]);
-      log.info('Enforced role on seeded account', { role: input.role, email: normalizedEmail });
+      throw new Error(
+        `Seed account role conflict for ${normalizedEmail}: existing role '${existing.role}' cannot be silently changed to '${input.role}'.`
+      );
     }
 
     if (input.resetPassword) {

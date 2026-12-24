@@ -5,9 +5,13 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci
 
+COPY web/package.json web/package-lock.json ./web/
+RUN cd web && npm ci
+
 COPY server ./server
 COPY scripts ./scripts
-RUN npm run build && mkdir -p /app/web/out
+COPY web ./web
+RUN npm run build && cd web && npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
