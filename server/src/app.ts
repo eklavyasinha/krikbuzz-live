@@ -6,24 +6,31 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import type { AppEnv } from './config/env.js';
 import type { DbPool } from './db/client.js';
+import { createAuthMiddleware } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import type { BallRepository } from './repositories/ballRepo.js';
 import type { MatchRepository } from './repositories/matchRepo.js';
+import type { UserRepository } from './repositories/userRepo.js';
+import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 import { createMatchesRouter } from './routes/matches.js';
+import { createSimulateRouter } from './routes/simulate.js';
 import type { MatchSimulatorRunner } from './simulator/runner.js';
-import type { MatchWsHub } from './ws/hub.js';
+import type { SlidingWindowRateLimiter } from './utils/rateLimiter.js';
 import { createLogger } from './utils/logger.js';
+import type { MatchWsHub } from './ws/hub.js';
 
 const log = createLogger('http:app');
 
 export interface AppDependencies {
   env: AppEnv;
   db: DbPool;
+  userRepo: UserRepository;
   matchRepo: MatchRepository;
   ballRepo: BallRepository;
   wsHub: MatchWsHub;
   simulator: MatchSimulatorRunner;
+  authIpLimiter: SlidingWindowRateLimiter;
 }
 
 function findWebDistDir(): string | null {
@@ -44,6 +51,7 @@ function findWebDistDir(): string | null {
 export function createApp(deps: AppDependencies): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   app.use(
     helmet({
@@ -84,6 +92,8 @@ export function createApp(deps: AppDependencies): Express {
     next();
   });
 
+  const requireAuth = createAuthMiddleware(deps.env.resolvedJwtSecret, deps.userRepo);
+
   app.use(
     '/api',
     createHealthRouter(deps.db, () => ({
@@ -93,7 +103,27 @@ export function createApp(deps: AppDependencies): Express {
     }))
   );
 
+  app.use(
+    '/api',
+    createAuthRouter({
+      userRepo: deps.userRepo,
+      jwtSecret: deps.env.resolvedJwtSecret,
+      jwtExpiresIn: deps.env.JWT_EXPIRES_IN,
+      requireAuth,
+      authIpLimiter: deps.authIpLimiter,
+    })
+  );
+
   app.use('/api', createMatchesRouter(deps.matchRepo, deps.ballRepo));
+
+  app.use(
+    '/api',
+    createSimulateRouter({
+      matchRepo: deps.matchRepo,
+      simulator: deps.simulator,
+      requireAuth,
+    })
+  );
 
   // Unknown /api routes return structured JSON 404
   app.use('/api', (req, res) => {
@@ -115,7 +145,7 @@ export function createApp(deps: AppDependencies): Express {
     app.get('/', (_req, res) => {
       res.status(200).json({
         service: 'krikbuzz-live',
-        phase: 'phase-1-skeleton',
+        phase: 'phase-2-auth-and-simulator',
         health: '/api/health',
         matches: '/api/matches',
         ws: '/ws?matchId=demo',

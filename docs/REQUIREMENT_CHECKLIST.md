@@ -19,12 +19,12 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 | ID | Tag | Requirement | Planned Implementation Files | Planned Verification / Test | Status |
 |---|---|---|---|---|---|
 | M1-01 | [BRIEF] | `GET /api/health` → `{ "status": "ok" }` (fast, no LLM dependency) | `server/src/routes/health.ts` | `tests/integration/healthAndBalls.test.ts` (PASS locally) | [x] |
-| M1-02 | [EXTENSION] | Postgres schema (`users`, `matches`, `balls`, `predictions`, `chat_messages`, `simulator_lock`, `innings_summaries`) + unique constraints + indexes | `server/db/migrations/*.sql`, `server/src/db/migrate.ts` | `tests/db/schema.test.ts`, `EXPLAIN ANALYZE` check | [ ] |
-| M1-03 | [BRIEF] | `POST /api/auth/signup` `{email,password,name}` → 201 `{token, user}` role=`fan` | `server/src/routes/auth.ts`, `server/src/services/authService.ts` | `tests/contract/auth.test.ts` (400/409/201 + role ignore) | [ ] |
-| M1-04 | [BRIEF] | `POST /api/auth/login` `{email,password}` → 200 `{token, user}` / 401 generic error | `server/src/routes/auth.ts`, `server/src/services/authService.ts` | `tests/contract/auth.test.ts` (200/401) | [ ] |
-| M1-05 | [BRIEF] | Bearer token verification (expiry, signature), bcrypt/argon2 password hashing, server-side role enforcement | `server/src/middleware/auth.ts`, `server/src/utils/password.ts` | `tests/unit/auth.test.ts`, `tests/contract/auth.test.ts` | [ ] |
-| M1-06 | [EXTENSION] | Idempotent startup seed for admin (`ADMIN_EMAIL`/`ADMIN_PASSWORD`) and optional demo fan (`DEMO_FAN_*`) | `server/src/db/seed.ts` | `tests/integration/seed.test.ts` + live login check | [ ] |
-| M1-07 | [EXTENSION] | Standard `{error:{code,message}}` error handler, 16 KB JSON body limit, coarse auth IP rate limit | `server/src/middleware/errorHandler.ts`, `server/src/middleware/rateLimit.ts` | `tests/contract/errors.test.ts` | [ ] |
+| M1-02 | [EXTENSION] | Postgres schema (`users`, `matches`, `balls`, `predictions`, `chat_messages`, `simulator_lock`, `innings_summaries`) + unique constraints + indexes | `server/db/migrations/*.sql`, `server/src/db/migrate.ts` | `001_init.sql` + `002_core_features.sql` applied on Supabase + local tests | [x] |
+| M1-03 | [BRIEF] | `POST /api/auth/signup` `{email,password,name}` → 201 `{token, user}` role=`fan` | `server/src/routes/auth.ts`, `server/src/repositories/userRepo.ts` | `tests/integration/authAndSimulate.test.ts` (PASS) | [x] |
+| M1-04 | [BRIEF] | `POST /api/auth/login` `{email,password}` → 200 `{token, user}` / 401 generic error | `server/src/routes/auth.ts`, `server/src/utils/auth.ts` | `tests/integration/authAndSimulate.test.ts` (PASS) | [x] |
+| M1-05 | [BRIEF] | Bearer token verification (expiry, signature), bcrypt password hashing, server-side role enforcement | `server/src/middleware/auth.ts`, `server/src/utils/auth.ts` | `tests/unit/auth.test.ts`, `tests/integration/authAndSimulate.test.ts` (PASS) | [x] |
+| M1-06 | [EXTENSION] | Idempotent startup seed for admin (`ADMIN_EMAIL`/`ADMIN_PASSWORD`) and optional demo fan (`DEMO_FAN_*`) | `server/src/repositories/userRepo.ts`, `server/src/index.ts` | `tests/integration/authAndSimulate.test.ts` (PASS) | [x] |
+| M1-07 | [EXTENSION] | Standard `{error:{code,message}}` error handler, 16 KB JSON body limit, coarse auth IP rate limit | `server/src/middleware/errorHandler.ts`, `server/src/utils/rateLimiter.ts` | `tests/unit/auth.test.ts`, `tests/integration/healthAndBalls.test.ts` (PASS) | [x] |
 
 ## Phase 3 — Simulator, Match Engine & Scoreboard (M2 — 12 pts)
 
@@ -36,7 +36,7 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 | M2-04 | [EXTENSION] | DB advisory lock / leader row preventing duplicate generation; restart recovery from persisted balls; drift-corrected 3s timer | `server/src/simulator/runner.ts`, `server/src/repositories/lockRepo.ts` | `tests/integration/restartRecovery.test.ts` | [ ] |
 | M2-05 | [BRIEF] | `GET /api/matches` returning derived live match summary (never hardcoded) | `server/src/routes/matches.ts`, `server/src/repositories/matchRepo.ts` | `tests/contract/matches.test.ts` | [ ] |
 | M2-06 | [BRIEF] | `GET /api/matches/:id/balls?since=<seq>` returning `{balls, lastSeq, hasMore}` capped at 500 | `server/src/routes/matches.ts`, `server/src/repositories/ballRepo.ts` | `tests/contract/balls.test.ts` (paging, `since=0`, invalid `since` 400, 404) | [ ] |
-| M2-07 | [BRIEF] | `POST /api/matches/:id/simulate` admin-only (`403` for fan, `401` anon; `start`/`pause`/`resume`/`step`) | `server/src/routes/simulate.ts` | `tests/contract/simulate.test.ts` | [ ] |
+| M2-07 | [BRIEF] | `POST /api/matches/:id/simulate` admin-only (`403` for fan, `401` anon; `start`/`pause`/`resume`/`step`) | `server/src/routes/simulate.ts` | `tests/integration/authAndSimulate.test.ts` (PASS) | [x] |
 | M2-08 | [EXTENSION] | Ball retention / pruning policy keeping current + previous cycle & replay horizon until 2027-01-31 | `server/src/services/retention.ts` | `tests/integration/retention.test.ts` | [ ] |
 
 ## Phase 4 — WebSocket Hub & Reconnect Replay (M3 — 20 pts)

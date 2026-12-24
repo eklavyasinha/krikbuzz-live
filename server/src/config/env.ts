@@ -18,11 +18,15 @@ const envSchema = z.object({
     .transform((v) => v !== 'false'),
   JWT_SECRET: z.string().optional(),
   JWT_EXPIRES_IN: z.string().default('7d'),
+  RESET_SEED_PASSWORDS: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
   ADMIN_EMAIL: z.string().email().optional(),
-  ADMIN_PASSWORD: z.string().optional(),
+  ADMIN_PASSWORD: z.string().optional().transform((v) => (v && !v.startsWith('CHANGE_ME') ? v : undefined)),
   ADMIN_NAME: z.string().default('Match Admin'),
   DEMO_FAN_EMAIL: z.string().email().optional(),
-  DEMO_FAN_PASSWORD: z.string().optional(),
+  DEMO_FAN_PASSWORD: z.string().optional().transform((v) => (v && !v.startsWith('CHANGE_ME') ? v : undefined)),
   DEMO_FAN_NAME: z.string().default('Demo Fan'),
   AI_COMMENTARY_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
   AI_COMMENTARY_MODELS: z.string().default('gemma-4-26b-a4b-it,gemma-4-31b-it'),
@@ -40,8 +44,11 @@ const envSchema = z.object({
 
 export type AppEnv = z.infer<typeof envSchema> & {
   resolvedDbDriver: 'postgres' | 'pglite';
+  resolvedJwtSecret: string;
   commentaryModelList: string[];
 };
+
+const DEV_FALLBACK_JWT_SECRET = 'dev-only-jwt-secret-not-for-production-32bytes';
 
 export function loadEnv(overrides?: Partial<Record<string, string | undefined>>): AppEnv {
   const merged = overrides ? { ...process.env, ...overrides } : process.env;
@@ -74,6 +81,13 @@ export function loadEnv(overrides?: Partial<Record<string, string | undefined>>)
     throw new Error('DB_DRIVER=postgres requires DATABASE_URL to be set.');
   }
 
+  const rawJwt = data.JWT_SECRET?.trim();
+  const isValidCustomJwt = Boolean(rawJwt && !rawJwt.startsWith('CHANGE_ME') && rawJwt.length >= 32);
+  if (data.NODE_ENV === 'production' && !isValidCustomJwt) {
+    throw new Error('JWT_SECRET (>= 32 chars) is required in production.');
+  }
+  const resolvedJwtSecret = isValidCustomJwt ? rawJwt! : DEV_FALLBACK_JWT_SECRET;
+
   const commentaryModelList = data.AI_COMMENTARY_MODELS.split(',')
     .map((m) => m.trim())
     .filter(Boolean);
@@ -81,6 +95,7 @@ export function loadEnv(overrides?: Partial<Record<string, string | undefined>>)
   return {
     ...data,
     resolvedDbDriver,
-    commentaryModelList: commentaryModelList.length > 0 ? commentaryModelList : ['gemma-4-31b-it'],
+    resolvedJwtSecret,
+    commentaryModelList: commentaryModelList.length > 0 ? commentaryModelList : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
   };
 }
