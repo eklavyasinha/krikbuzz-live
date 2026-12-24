@@ -11,10 +11,10 @@ import type {
   PredictionRecord,
 } from '../lib/types';
 
-const BUCKETS: Array<{ value: PredictionBucket; label: string; hint: string }> = [
-  { value: '0-5', label: '0–5 runs', hint: 'Tight / wicket' },
-  { value: '6-10', label: '6–10 runs', hint: 'Steady scoring' },
-  { value: '11+', label: '11+ runs', hint: 'Big hitting' },
+const BUCKETS: Array<{ value: PredictionBucket; label: string; hint: string; ptsHint: string }> = [
+  { value: '0-5', label: '0–5', hint: 'Tight / wicket', ptsHint: '+10 pts exact' },
+  { value: '6-10', label: '6–10', hint: 'Steady scoring', ptsHint: '+10 pts exact' },
+  { value: '11+', label: '11+', hint: 'Big hitting', ptsHint: '+10 pts exact' },
 ];
 
 export function PredictionsPanel({
@@ -68,6 +68,17 @@ export function PredictionsPanel({
       )
     : undefined;
 
+  const settledMatchForBanner =
+    lastPredictionResult && openWindow
+      ? predictions.find(
+          (p) =>
+            p.cycle === openWindow.cycle &&
+            p.innings === lastPredictionResult.innings &&
+            p.over === lastPredictionResult.over &&
+            p.status === 'scored'
+        )
+      : undefined;
+
   async function handlePredict(bucket: PredictionBucket) {
     if (!token || !activeTarget || submitting || existingForOpen) return;
 
@@ -116,18 +127,27 @@ export function PredictionsPanel({
   return (
     <section className="panel" aria-label="Over predictions">
       <div className="panel-header">
-        <h2 className="panel-title">Over Prediction</h2>
-        <span className="status-pill mono" style={{ padding: '2px 8px', fontSize: 11 }}>
+        <h2 className="panel-title">Over Challenge</h2>
+        <span className="status-pill mono" style={{ padding: '2px 8px', fontSize: 11, color: 'var(--accent-lime)' }}>
           +10 exact · +3 adj
         </span>
       </div>
 
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {lastPredictionResult && (
-          <div className="alert alert--info" role="status">
-            Over {lastPredictionResult.innings}.{lastPredictionResult.over} finished at{' '}
+          <div
+            key={`res-${lastPredictionResult.innings}-${lastPredictionResult.over}`}
+            className={`alert celebrate-banner ${settledMatchForBanner && (settledMatchForBanner.points ?? 0) >= 10 ? 'alert--success' : 'alert--info'}`}
+            role="status"
+          >
+            Over {lastPredictionResult.innings}.{lastPredictionResult.over} settled:{' '}
             <strong>{lastPredictionResult.actualRuns} runs</strong> (
-            <span className="mono">{lastPredictionResult.bucket}</span>).
+            <span className="mono">{lastPredictionResult.bucket}</span>)
+            {settledMatchForBanner ? (
+              <span className="mono" style={{ fontWeight: 700, marginLeft: 6 }}>
+                · You earned +{settledMatchForBanner.points ?? 0} pts!
+              </span>
+            ) : null}
           </div>
         )}
 
@@ -138,21 +158,21 @@ export function PredictionsPanel({
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 8,
-              padding: '8px 12px',
+              padding: '9px 12px',
               borderRadius: 10,
               background: 'var(--bg-void)',
-              border: '1px solid var(--border-slate)',
+              border: '1px solid rgba(183, 227, 106, 0.28)',
               fontSize: 13.5,
             }}
           >
-            <span>
-              Open:{' '}
-              <strong style={{ color: 'var(--accent-lime)' }}>
-                Inn {activeTarget.innings} · Over {activeTarget.over}
-              </strong>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <span className="status-dot status-dot--live" aria-hidden="true" />
+              <span className="display-caps" style={{ fontSize: 14, color: 'var(--accent-lime)' }}>
+                Inn {activeTarget.innings} · Over {activeTarget.over} Open
+              </span>
             </span>
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-              Locks 1st ball
+              {existingForOpen ? 'LOCKED IN' : 'Locks 1st ball'}
             </span>
           </div>
         ) : (
@@ -169,24 +189,18 @@ export function PredictionsPanel({
               justifyContent: 'space-between',
               gap: 10,
               flexWrap: 'wrap',
-              padding: '8px 0',
+              padding: '6px 0',
             }}
           >
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              Sign in to lock predictions and earn leaderboard points.
+              Sign in to lock predictions and earn points.
             </span>
             <Link href="/login" className="btn btn-primary btn-sm">
               Sign In to Predict
             </Link>
           </div>
         ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: 8,
-            }}
-          >
+          <div className="predict-tiles-grid">
             {BUCKETS.map((b) => {
               const selected = existingForOpen?.bucket === b.value;
               const disabled = !activeTarget || submitting || Boolean(existingForOpen);
@@ -196,17 +210,23 @@ export function PredictionsPanel({
                   type="button"
                   disabled={disabled}
                   onClick={() => void handlePredict(b.value)}
-                  className={selected ? 'btn btn-primary' : 'btn'}
-                  style={{
-                    flexDirection: 'column',
-                    minHeight: 62,
-                    padding: '8px 6px',
-                    borderColor: selected ? 'var(--accent-lime)' : undefined,
-                    boxShadow: selected ? '0 0 0 1px rgba(183, 227, 106, 0.5)' : undefined,
-                  }}
+                  className={`predict-tile${selected ? ' predict-tile--selected' : ''}`}
                 >
-                  <span style={{ fontSize: 13.5, fontWeight: 700 }}>{b.label}</span>
-                  <span style={{ fontSize: 11, opacity: selected ? 0.85 : 0.72 }}>{b.hint}</span>
+                  <span className="display-score" style={{ fontSize: 22, fontWeight: 800, color: selected ? 'var(--accent-lime)' : 'var(--text-primary)' }}>
+                    {b.label} runs
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{b.hint}</span>
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: 10,
+                      marginTop: 2,
+                      color: selected ? 'var(--accent-lime)' : 'var(--team-mar)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {selected ? 'LOCKED ✓' : b.ptsHint}
+                  </span>
                 </button>
               );
             })}
@@ -214,15 +234,15 @@ export function PredictionsPanel({
         )}
 
         {existingForOpen && (
-          <div style={{ fontSize: 13, color: 'var(--accent-teal)', fontWeight: 600 }}>
-            Your pick for Innings {existingForOpen.innings}, Over {existingForOpen.over}:{' '}
+          <div style={{ fontSize: 12.5, color: 'var(--team-mar)', fontWeight: 600 }}>
+            Locked prediction for Inn {existingForOpen.innings}, Over {existingForOpen.over}:{' '}
             <strong className="mono">{existingForOpen.bucket}</strong> ({existingForOpen.status})
           </div>
         )}
 
         {feedback && (
           <div
-            className={feedback.kind === 'error' ? 'alert alert--error' : 'alert alert--success'}
+            className={feedback.kind === 'error' ? 'alert alert--error' : 'alert alert--success celebrate-banner'}
             role="status"
           >
             {feedback.text}
@@ -230,12 +250,12 @@ export function PredictionsPanel({
         )}
 
         {user && predictions.length > 0 && (
-          <div style={{ paddingTop: 10, borderTop: '1px solid rgba(45, 59, 71, 0.65)' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
+          <div style={{ paddingTop: 10, borderTop: '1px solid rgba(41, 56, 69, 0.65)' }}>
+            <div className="display-caps" style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 8 }}>
               Your Cycle #{openWindow?.cycle ?? ''} Picks
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {[...predictions].reverse().slice(0, 6).map((p) => (
+              {[...predictions].reverse().slice(0, 5).map((p) => (
                 <div
                   key={p.id}
                   style={{
@@ -246,7 +266,7 @@ export function PredictionsPanel({
                     padding: '7px 10px',
                     borderRadius: 8,
                     background: 'var(--bg-void)',
-                    border: '1px solid rgba(45, 59, 71, 0.55)',
+                    border: '1px solid rgba(41, 56, 69, 0.55)',
                   }}
                 >
                   <span>
@@ -264,7 +284,7 @@ export function PredictionsPanel({
                           ? (p.points ?? 0) > 0
                             ? 'var(--accent-lime)'
                             : 'var(--text-secondary)'
-                          : 'var(--accent-teal)',
+                          : 'var(--team-mar)',
                     }}
                   >
                     {p.status === 'scored'

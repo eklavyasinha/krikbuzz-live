@@ -5,7 +5,7 @@ import { runMigrations } from '../server/src/db/migrate.js';
 import { BallRepository } from '../server/src/repositories/ballRepo.js';
 import { MatchRepository } from '../server/src/repositories/matchRepo.js';
 import { CommentaryService } from '../server/src/services/ai/commentary.js';
-import { createAiProvider } from '../server/src/services/ai/provider.js';
+import { buildCommentaryProviderEntries } from '../server/src/services/ai/provider.js';
 import { createInitialInningsState, generateNextDelivery } from '../server/src/simulator/engine.js';
 import { DEMO_MATCH_ID } from '../server/src/simulator/teams.js';
 
@@ -39,11 +39,12 @@ async function main() {
     PGLITE_DATA_DIR: 'memory',
   });
 
-  if (!cfg.useMock && !env.GEMINI_API_KEY) {
+  if (!cfg.useMock && !env.GEMINI_API_KEY && !env.GROQ_API_KEY) {
     const blocked = {
       status: 'BLOCKED',
-      reason: 'GEMINI_API_KEY is missing in .env; cannot run live Gemini/Gemma 600-ball benchmark.',
+      reason: 'Neither GEMINI_API_KEY nor GROQ_API_KEY is set in .env; cannot run live AI commentary benchmark.',
       modelsConfigured: env.commentaryModelList,
+      groqModelsConfigured: env.groqModelList,
       targetBalls: cfg.balls,
       intervalMs: cfg.intervalMs,
     };
@@ -57,14 +58,12 @@ async function main() {
   const ballRepo = new BallRepository(db);
   await matchRepo.ensureDemoMatchSeeded();
 
-  const provider = createAiProvider(cfg.useMock ? 'mock' : 'gemini', env.GEMINI_API_KEY);
+  const providers = buildCommentaryProviderEntries(env, { useMock: cfg.useMock });
   let latestSeq = 0;
 
-  const commentary = new CommentaryService(provider, ballRepo, null, {
-    models: env.commentaryModelList,
-    maxRpm: env.AI_COMMENTARY_RPM,
+  const commentary = new CommentaryService(providers[0]?.provider ?? null, ballRepo, null, {
+    providers,
     concurrency: env.AI_COMMENTARY_CONCURRENCY,
-    timeoutMs: env.AI_COMMENTARY_TIMEOUT_MS,
     getLatestSeq: () => latestSeq,
   });
 
@@ -130,9 +129,22 @@ async function main() {
 
   const report = {
     status: stats.completedAi > 0 ? 'PASS' : 'FAIL',
-    mode: cfg.useMock ? 'mock-harness' : 'live-gemini',
+    mode: cfg.useMock
+      ? 'mock-harness'
+      : env.GROQ_API_KEY && env.GEMINI_API_KEY
+        ? 'live-gemini+groq'
+        : env.GROQ_API_KEY
+          ? 'live-groq'
+          : 'live-gemini',
+    providersConfigured: {
+      gemini: Boolean(env.GEMINI_API_KEY),
+      groq: Boolean(env.GROQ_API_KEY),
+    },
+    providerChain: providers.map((p) => `${p.provider.name}:${p.models.join(',')}`),
     models: env.commentaryModelList,
+    groqModels: env.groqModelList,
     configuredMaxRpm: env.AI_COMMENTARY_RPM,
+    configuredGroqMaxRpm: env.AI_GROQ_RPM,
     targetBalls: cfg.balls,
     elapsedMs,
     completedAi: stats.completedAi,
@@ -145,6 +157,8 @@ async function main() {
     observedAiRpm: observedRpm,
     totalInputTokens: stats.totalInputTokens,
     totalOutputTokens: stats.totalOutputTokens,
+    perProviderSuccess: stats.perProviderSuccess,
+    perProviderFailure: stats.perProviderFailure,
     perModelSuccess: stats.perModelSuccess,
     perModelFailure: stats.perModelFailure,
     projectedDailyBalls: 28_800,

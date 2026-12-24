@@ -29,15 +29,18 @@ const envSchema = z.object({
   DEMO_FAN_EMAIL: z.string().email().optional(),
   DEMO_FAN_PASSWORD: z.string().optional().transform((v) => (v && !v.startsWith('CHANGE_ME') ? v : undefined)),
   DEMO_FAN_NAME: z.string().default('Demo Fan'),
-  AI_COMMENTARY_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
+  AI_COMMENTARY_PROVIDER: z.enum(['gemini', 'groq', 'mock', 'disabled']).default('gemini'),
   AI_COMMENTARY_MODELS: z.string().default('gemma-4-26b-a4b-it,gemma-4-31b-it'),
+  AI_GROQ_MODELS: z.string().default('llama-3.1-8b-instant,llama-3.3-70b-versatile'),
   AI_MODERATION_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
   AI_MODERATION_MODEL: z.string().default('gemini-3.1-flash-lite'),
   AI_ASK_PROVIDER: z.enum(['gemini', 'mock', 'disabled']).default('gemini'),
   AI_ASK_MODEL: z.string().default('gemini-3.1-flash-lite'),
   AI_COMMENTARY_RPM: z.coerce.number().int().min(1).max(1000).default(28),
+  AI_GROQ_RPM: z.coerce.number().int().min(1).max(1000).default(25),
   AI_COMMENTARY_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(4),
   AI_COMMENTARY_TIMEOUT_MS: z.coerce.number().int().min(500).max(20000).default(12000),
+  AI_GROQ_TIMEOUT_MS: z.coerce.number().int().min(500).max(20000).default(8000),
   GEMINI_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
   GROQ_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
   OPENROUTER_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
@@ -47,6 +50,7 @@ export type AppEnv = z.infer<typeof envSchema> & {
   resolvedDbDriver: 'postgres' | 'pglite';
   resolvedJwtSecret: string;
   commentaryModelList: string[];
+  groqModelList: string[];
 };
 
 const DEV_FALLBACK_JWT_SECRET = 'dev-only-jwt-secret-not-for-production-32bytes';
@@ -92,11 +96,15 @@ export function loadEnv(overrides?: Partial<Record<string, string | undefined>>)
   const commentaryModelList = data.AI_COMMENTARY_MODELS.split(',')
     .map((m) => m.trim())
     .filter(Boolean);
+  const groqModelList = data.AI_GROQ_MODELS.split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
 
   return {
     ...data,
     resolvedDbDriver,
     resolvedJwtSecret,
     commentaryModelList: commentaryModelList.length > 0 ? commentaryModelList : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
+    groqModelList: groqModelList.length > 0 ? groqModelList : ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile'],
   };
 }

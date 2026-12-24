@@ -389,5 +389,38 @@ describe('Predictions, Moderation & Ask Grounding Unit Tests', () => {
       expect(postWicketFacts.currentBatters).not.toBeNull();
       expect(postWicketFacts.currentBatters).not.toContain(wicketBall.wicket.playerOut);
     }
+
+    // 6. Partnership, lastWicket, and bounded honest win probability estimates
+    expect(facts1.currentPartnership).toEqual({ runs: 8, balls: 3 });
+    expect(facts1.lastWicket).toEqual({
+      batter: 'Nikhil Sawant',
+      runs: 10,
+      ballsFaced: 3,
+      dismissal: 'bowled b Sujay Shenoy',
+      teamScore: '10/1 (0.3)',
+    });
+    expect(facts1.winProbability.teamA + facts1.winProbability.teamB).toBe(100);
+    expect(facts1.winProbability.teamA).toBeGreaterThan(45);
+
+    const easyChaseFacts = computeMatchScorecardFacts(
+      {
+        ...makeSampleMatch(),
+        currentInnings: 2,
+        target: 140,
+        score: buildScoreSnapshot(128, 3, 108),
+      },
+      baseBalls
+    );
+    const hardChaseFacts = computeMatchScorecardFacts(
+      {
+        ...makeSampleMatch(),
+        currentInnings: 2,
+        target: 180,
+        score: buildScoreSnapshot(120, 8, 108),
+      },
+      baseBalls
+    );
+    expect(easyChaseFacts.winProbability.teamB).toBeGreaterThan(70);
+    expect(hardChaseFacts.winProbability.teamB).toBeLessThan(20);
   });
 });

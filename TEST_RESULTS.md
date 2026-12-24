@@ -21,15 +21,20 @@ Status key: **PASS** (executed and passed) · **FAIL** (executed and failed) · 
 
 ---
 
-## Executed Verification Suites (Latest Run on Upgrade Branch)
+## Executed Verification Suites (Latest Run on `feat/broadcast-ui-groq-chain` Branch)
 
 - **Command:** `npm run typecheck && npm run build && npm run build:web`
-  - **PASS** (`0` TS errors, Next.js 15.5.31 static export `6/6` pages, `/` First Load JS `119 kB`)
+  - **PASS** (`0` TS errors, Next.js 15.5.31 static export `6/6` pages, `/` First Load JS `123 kB`, `web/src/app/fonts/*` self-hosted)
 - **Command:** `npm test` (`vitest run`)
-  - **PASS:** `11/11` test files, `41/41` tests passed in `3.33s` (including adaptive health/backoff unit test in `tests/unit/aiQueue.test.ts`)
-- **Live Render Browser E2E (`https://krikbuzz-live-0dki.onrender.com`, Desktop `1440×900` + Mobile `390×844`):**
-  - **PASS:** Verified live WS score advance (`151/4` -> `160/4`), `/signup` (`201`), `/login` (`200`), prediction lock (`201`) + auto-scoring (`+3 pts`) & leaderboard update, moderated chat (`422` block on abuse, `201` on clean message), Ask grounded answer & weather refusal, Scorecard tables, `0` console errors, `0` 5xx errors; REST verified `POST /api/matches/demo/simulate` `401` (unauth) and `403` (fan) (`200` admin UI step/pause/resume tested locally + in integration tests; live Render admin login not run without Render's `ADMIN_PASSWORD`).
-- **Priority 2 Upgraded UI Local Browser E2E + Visual Screenshots (`http://127.0.0.1:4097`):**
-  - **PASS:** Verified Desktop `1440×900` (`0` overflow, Hero Scoreboard, Manhattan & Progression Worm SVGs, sticky mini-scorebar on scroll, `/signup`, Predictions, Chat `422`/`201`, Ask, Scorecard, `0` console/5xx errors) and Mobile `390×844` post-header-fix (`0` overflow, single-row header fitting `KRIKBUZZ LIVE` + `Live · #25` + `Sign Out` within `390px`, zero clipping across all 5 fixed bottom tabs `Live`, `Scorecard`, `Predict`, `Chat`, `Ask`, sticky mini-scorebar, `/login`, `0` console/5xx errors).
+  - **PASS:** `11/11` test files, `42/42` tests passed in `4.36s` (including Gemini `503` -> Groq `llama-3.1-8b-instant` failover + `GROQ_API_KEY` absent graceful degradation in `tests/unit/aiQueue.test.ts`, migration `003_commentary_provider.sql`, plus `currentPartnership` / `lastWicket` / `computeWinProbability` bounds in `tests/unit/predictionAndStats.test.ts`)
+- **Clean Local Docker Verification (`docker build --no-cache`):**
+  - **PASS:** Re-verified clean `--no-cache` build on `feat/broadcast-ui-groq-chain` (`krikbuzz-live:broadcast-final`, `21/21` steps, `61.3s`, zero network font downloads).
+- **Broadcast Lower-Third Redesign Visual & Interactive Browser E2E (`http://127.0.0.1:4098`):**
+  - **Desktop `1440×900` PASS:** `0` console errors, `0px` horizontal overflow; verified `/login` split showcase (`fan@krikbuzz.demo`), live broadcast Hero diagonal team split, Win Probability estimate bar, Partnership/Last-Wicket & Crease SR/Econ mini-bars, Last-10-Overs Momentum + Manhattan & Worm charts, Broadcast Timeline, Over Challenge lock & `+3 pts` auto-settlement -> `#1` Leaderboard update, clean Fan Chat (`201`) + abused Fan Chat moderation (`422` `[FILTERED]` notice).
+  - **Mobile `390×844` PASS:** `0` console errors, `0px` horizontal overflow (`390px` viewport), two-row Hero team matchup with zero truncation/overlap, all 12 `Recent 12 Balls` chips visible in a single unclipped row, opaque sticky `.mini-scorebar` pinned cleanly at `y = 54px` under `.topbar`, all 5 bottom navigation tabs (`Live`, `Scorecard`, `Predict`, `Chat`, `Ask`), and verified compact header fitting `Sign Up` comfortably at `x <= 380px`.
+- **Groq Failover Live Benchmark (200 balls):**
+  - **BLOCKED (pending user `GROQ_API_KEY`):** `GROQ_API_KEY` is currently unset in local `.env` and Render; unit/integration tests verify automatic Gemini `503` -> Groq `llama-3.1-8b-instant` failover and clean graceful degradation without the key. Live 200-ball dual-provider benchmark will execute as soon as `GROQ_API_KEY` is added.
+- **Live Render Browser E2E (`https://krikbuzz-live-0dki.onrender.com`, prior `main` `9a73233`):**
+  - **PASS:** Verified live WS score advance (`151/4` -> `160/4`), `/signup` (`201`), `/login` (`200`), prediction lock (`201`) + auto-scoring (`+3 pts`) & leaderboard update, moderated chat (`422` block on abuse, `201` on clean message), Ask grounded answer & weather refusal, Scorecard tables, `0` console errors, `0` 5xx errors; REST verified `POST /api/matches/demo/simulate` `401` (unauth) and `403` (fan).
 - **Gemini `3.1-flash-lite` Check:**
   - Verified `models/gemini-3.1-flash-lite` exists on API key (`878 ms` vs `4,445 ms` on `gemini-3.5-flash-lite`) and passes Chat Moderation + Ask Match phrasing.

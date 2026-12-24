@@ -71,38 +71,75 @@ export function buildCommentaryPrompt(ball: BallEvent): string {
 const COMMENTARY_SYSTEM_INSTRUCTION =
   'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Use ONLY facts/numbers given.';
 
-export interface CommentaryServiceOptions {
+export interface CommentaryProviderEntry {
+  provider: AiProvider;
   models: string[];
   maxRpm: number;
-  concurrency: number;
   timeoutMs: number;
+}
+
+export interface CommentaryServiceOptions {
+  models?: string[];
+  maxRpm?: number;
+  timeoutMs?: number;
+  concurrency: number;
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
+  providers?: CommentaryProviderEntry[];
   getLatestSeq?: (matchId: string) => number;
 }
 
 export class CommentaryService {
   readonly queue: QuotaAwareAiQueue;
+  private readonly providersByName = new Map<string, CommentaryProviderEntry>();
 
   constructor(
-    private readonly provider: AiProvider | null,
+    provider: AiProvider | null,
     private readonly ballRepo: BallRepository,
     private readonly wsHub: MatchWsHub | null,
     private readonly options: CommentaryServiceOptions
   ) {
+    const entries: CommentaryProviderEntry[] =
+      options.providers && options.providers.length > 0
+        ? options.providers
+        : provider
+          ? [
+              {
+                provider,
+                models:
+                  options.models && options.models.length > 0
+                    ? options.models
+                    : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
+                maxRpm: options.maxRpm ?? 28,
+                timeoutMs: options.timeoutMs ?? 12_000,
+              },
+            ]
+          : [];
+
+    for (const entry of entries) {
+      this.providersByName.set(entry.provider.name, entry);
+    }
+
     this.queue = new QuotaAwareAiQueue({
-      models: options.models,
-      maxRpm: options.maxRpm,
+      providerPools: entries.map((e) => ({
+        providerName: e.provider.name,
+        models: e.models,
+        maxRpm: e.maxRpm,
+      })),
       concurrency: options.concurrency,
       retryBackoffMs: options.retryBackoffMs,
       transientCooldownsMs: options.transientCooldownsMs,
     });
   }
 
+  hasProviders(): boolean {
+    return this.providersByName.size > 0;
+  }
+
   enqueueForBall(ball: BallEvent): void {
-    if (!this.provider) {
+    if (this.providersByName.size === 0) {
       // No AI provider configured: persist grounded deterministic template immediately
-      void this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback');
+      void this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback', 'fallback', null);
       return;
     }
 
@@ -113,14 +150,18 @@ export class CommentaryService {
         // Drop AI generation if ball is > 12 balls (> 2 overs) behind live edge
         return this.options.getLatestSeq(ball.matchId) - ball.seq > 12;
       },
-      run: async (model) => {
-        const res = await this.provider!.generateText({
+      run: async (model, providerName) => {
+        const entry = this.providersByName.get(providerName);
+        if (!entry) {
+          throw new Error(`Unknown commentary provider: ${providerName}`);
+        }
+        const res = await entry.provider.generateText({
           model,
           systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
           prompt: buildCommentaryPrompt(ball),
           maxOutputTokens: 80,
           temperature: 0.4,
-          timeoutMs: this.options.timeoutMs,
+          timeoutMs: entry.timeoutMs,
         });
 
         const validated = validateCommentaryOutput(res.text, ball);
@@ -128,7 +169,7 @@ export class CommentaryService {
           throw new Error('Generated commentary failed factual validation');
         }
 
-        await this.persistAndBroadcast(ball, validated, 'ai');
+        await this.persistAndBroadcast(ball, validated, 'ai', entry.provider.name, res.model);
         return {
           inputTokens: res.inputTokens,
           outputTokens: res.outputTokens,
@@ -141,7 +182,7 @@ export class CommentaryService {
           seq: ball.seq,
           reason,
         });
-        await this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback');
+        await this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback', 'fallback', null);
       },
     });
   }
@@ -149,14 +190,18 @@ export class CommentaryService {
   private async persistAndBroadcast(
     ball: BallEvent,
     commentary: string,
-    source: 'ai' | 'fallback'
+    source: 'ai' | 'fallback',
+    provider: string | null,
+    model: string | null
   ): Promise<void> {
     try {
       const updated = await this.ballRepo.updateCommentary(
         ball.matchId,
         ball.seq,
         commentary,
-        source
+        source,
+        provider,
+        model
       );
       if (updated && this.wsHub) {
         this.wsHub.broadcast(ball.matchId, {
@@ -165,6 +210,8 @@ export class CommentaryService {
           seq: ball.seq,
           commentary,
           commentarySource: source,
+          commentaryProvider: provider,
+          commentaryModel: model,
         });
       }
     } catch (err) {

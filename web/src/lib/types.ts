@@ -57,6 +57,8 @@ export interface BallEvent {
   scoreAfter: ScoreSnapshot;
   commentary: string | null;
   commentarySource?: 'ai' | 'fallback' | null;
+  commentaryProvider?: string | null;
+  commentaryModel?: string | null;
   createdAt: string;
 }
 
@@ -116,6 +118,20 @@ export interface MatchScorecardFacts {
   currentScore: ScoreSnapshot;
   currentBatters: [string, string] | null;
   currentBowler: string | null;
+  currentPartnership?: { runs: number; balls: number } | null;
+  lastWicket?: {
+    batter: string;
+    runs: number;
+    ballsFaced: number;
+    dismissal: string;
+    teamScore: string;
+  } | null;
+  winProbability?: {
+    teamA: number;
+    teamB: number;
+    teamAName: string;
+    teamBName: string;
+  };
   recentBalls: BallEvent[];
   innings: InningsScorecard[];
 }

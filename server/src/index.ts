@@ -12,7 +12,7 @@ import { UserRepository } from './repositories/userRepo.js';
 import { AskMatchService } from './services/ai/ask.js';
 import { CommentaryService } from './services/ai/commentary.js';
 import { ChatModerationService } from './services/ai/moderation.js';
-import { createAiProvider } from './services/ai/provider.js';
+import { buildCommentaryProviderEntries, createAiProvider } from './services/ai/provider.js';
 import { PredictionService } from './services/predictionService.js';
 import { RetentionService } from './services/retention.js';
 import { MatchSimulatorRunner } from './simulator/runner.js';
@@ -75,7 +75,7 @@ export async function startServer(
   }
 
   const wsHub = new MatchWsHub(matchRepo, ballRepo);
-  const commentaryProvider = createAiProvider(env.AI_COMMENTARY_PROVIDER, env.GEMINI_API_KEY);
+  const commentaryProviders = buildCommentaryProviderEntries(env);
   const moderationProvider = createAiProvider(env.AI_MODERATION_PROVIDER, env.GEMINI_API_KEY);
   const askProvider = createAiProvider(env.AI_ASK_PROVIDER, env.GEMINI_API_KEY);
 
@@ -93,13 +93,16 @@ export async function startServer(
   const retentionService = new RetentionService(db);
 
   let simulatorRef: MatchSimulatorRunner | null = null;
-  const commentaryService = new CommentaryService(commentaryProvider, ballRepo, wsHub, {
-    models: env.commentaryModelList,
-    maxRpm: env.AI_COMMENTARY_RPM,
-    concurrency: env.AI_COMMENTARY_CONCURRENCY,
-    timeoutMs: env.AI_COMMENTARY_TIMEOUT_MS,
-    getLatestSeq: () => simulatorRef?.getLatestSeq() ?? 0,
-  });
+  const commentaryService = new CommentaryService(
+    commentaryProviders[0]?.provider ?? null,
+    ballRepo,
+    wsHub,
+    {
+      providers: commentaryProviders,
+      concurrency: env.AI_COMMENTARY_CONCURRENCY,
+      getLatestSeq: () => simulatorRef?.getLatestSeq() ?? 0,
+    }
+  );
 
   const simulator = new MatchSimulatorRunner(matchRepo, ballRepo, lockRepo, wsHub, commentaryService, {
     tickMs: env.SIMULATOR_TICK_MS,
