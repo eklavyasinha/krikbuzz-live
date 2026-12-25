@@ -46,17 +46,27 @@ export const Leaderboard = memo(function Leaderboard({
         : [];
 
   return (
-    <section className="panel" aria-label="Cycle prediction leaderboard">
+    <section className="panel" aria-label="Match prediction leaderboard">
       <div className="panel-header">
         <h2 className="panel-title">Leaderboard</h2>
         <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          Cycle Top 15
+          Top 15 Fans
         </span>
       </div>
 
       {entries.length === 0 ? (
-        <div className="panel-body" style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-          No predictions scored in this cycle yet. Lock in the next over to claim #1.
+        <div className="panel-body">
+          <div className="leaderboard-empty">
+            <span className="leaderboard-empty-badge mono">+10 EXACT · +3 ADJACENT</span>
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+              Standings open after Over 1
+            </div>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Be the first on the board — pick <strong style={{ color: 'var(--text-primary)' }}>0–5</strong>,{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>6–10</strong>, or{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>11+</strong> runs in Over Challenge above before the first ball is bowled.
+            </p>
+          </div>
         </div>
       ) : (
         <>

@@ -110,7 +110,7 @@ export function ChatPanel({
       <div className="panel-header">
         <h2 className="panel-title">Fan Chat</h2>
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          AI moderated · 5/10s
+          Live Fan Thread
         </span>
       </div>
 
@@ -125,8 +125,8 @@ export function ChatPanel({
         }}
       >
         {messages.length === 0 ? (
-          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: 'auto', textAlign: 'center', padding: 16 }}>
-            No fan reactions yet. Start the match-day thread!
+          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: 'auto', textAlign: 'center', padding: 20 }}>
+            No fan messages yet — drop the first match reaction below.
           </div>
         ) : (
           messages.map((m) => {

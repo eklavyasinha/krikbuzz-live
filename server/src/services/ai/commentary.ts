@@ -49,11 +49,59 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
     }
   }
 
-  if (ball.wicket.isWicket && /\b(six|four)\b/i.test(singleLine)) {
-    return null;
+  if (ball.wicket.isWicket) {
+    if (/\b(six|sixer|four|boundary|maximum)\b/i.test(singleLine)) {
+      return null;
+    }
+    // Reject hallucinated "ends innings" / "all out" while innings continues (e.g. 120/6 at 17.3 ov)
+    if (
+      ball.scoreAfter.wickets < 10 &&
+      ball.scoreAfter.legalBalls < 120 &&
+      /\b(ends?[^.]{0,30}innings|innings ends|all out|wraps? up the innings|innings over)\b/i.test(singleLine)
+    ) {
+      return null;
+    }
+  } else {
+    if (/\b(wicket|bowled|caught|lbw|stumped|run[- ]?out|dismissed|out!)\b/i.test(singleLine)) {
+      return null;
+    }
+
+    if (ball.runsOffBat === 6) {
+      // A six must not be downgraded to a four or mere generic "boundary" without calling it a six/maximum
+      if (/\bfour\b/i.test(singleLine)) {
+        return null;
+      }
+      if (
+        /\bboundary\b/i.test(singleLine) &&
+        !/\b(six|sixer|maximum|over the (?:rope|ropes|fence))\b/i.test(singleLine)
+      ) {
+        return null;
+      }
+    } else if (ball.runsOffBat === 4) {
+      if (/\b(six|sixer|maximum|over the (?:rope|ropes|fence))\b/i.test(singleLine)) {
+        return null;
+      }
+    } else {
+      // Dots, 1s, 2s, 3s, and wides/no-balls without bat boundaries must never be called boundaries/maximums
+      if (/\b(six|sixer|maximum|four|boundary|over the (?:rope|ropes|fence))\b/i.test(singleLine)) {
+        return null;
+      }
+    }
+
+    if (ball.totalRuns === 0) {
+      if (/\b(single|double|couple|two runs|three runs|1 run|2 runs|3 runs)\b/i.test(singleLine)) {
+        return null;
+      }
+    } else if (/\b(dot ball|no run)\b/i.test(singleLine)) {
+      return null;
+    }
   }
 
-  if (!ball.wicket.isWicket && /\bwicket\b|\bout!\b/i.test(singleLine)) {
+  // Prevent panic/collapse framing when batting side has lost <= 2 wickets (e.g. 48/1)
+  if (
+    ball.scoreAfter.wickets <= 2 &&
+    /\b(reeling|collaps(?:e|ing)|tatters|tottering|in deep trouble|crisis)\b/i.test(singleLine)
+  ) {
     return null;
   }
 
@@ -61,16 +109,28 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
 }
 
 export function buildCommentaryPrompt(ball: BallEvent): string {
-  const event = ball.wicket.isWicket
+  const outcomeTag = ball.wicket.isWicket
     ? `WICKET(${ball.wicket.type ?? 'out'})`
     : ball.extras.type
-      ? `${ball.extras.type}+${ball.totalRuns}r`
-      : `${ball.runsOffBat}r`;
-  return `Inn${ball.innings} ${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'} | Bat: ${ball.batter} | Bowl: ${ball.bowler} | ${event} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs})`;
+      ? `${ball.extras.type === 'wide' ? 'WIDE' : 'NO-BALL'}(+${ball.totalRuns}r)`
+      : ball.runsOffBat === 6
+        ? 'SIX(6r)'
+        : ball.runsOffBat === 4
+          ? 'FOUR(4r)'
+          : ball.totalRuns === 0
+            ? 'DOT(0r)'
+            : `${ball.runsOffBat}r`;
+  const inningsStatus =
+    ball.wicket.isWicket && ball.scoreAfter.wickets < 10 && ball.scoreAfter.legalBalls < 120
+      ? 'innings continues'
+      : ball.scoreAfter.wickets <= 2
+        ? 'steady position'
+        : `${ball.scoreAfter.wickets} down`;
+  return `Inn${ball.innings} ${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'} | Bat: ${ball.batter} | Bowl: ${ball.bowler} | Outcome: ${outcomeTag} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs}) [${inningsStatus}]`;
 }
 
 const COMMENTARY_SYSTEM_INSTRUCTION =
-  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Never mix up Bat vs Bowl; use ONLY facts/numbers given.';
+  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Match Outcome strictly (do not call 1r a boundary/six or 6r just a boundary; do not say reeling if <=2 down or innings ends before 10 wickets). Never swap Bat and Bowl.';
 
 export interface CommentaryProviderEntry {
   provider: AiProvider;

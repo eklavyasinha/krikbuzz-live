@@ -145,7 +145,7 @@ export function PredictionsPanel({
             className={`alert celebrate-banner ${settledMatchForBanner && (settledMatchForBanner.points ?? 0) >= 10 ? 'alert--success' : 'alert--info'}`}
             role="status"
           >
-            Over {lastPredictionResult.innings}.{lastPredictionResult.over} settled:{' '}
+            Innings {lastPredictionResult.innings}, Over {lastPredictionResult.over}:{' '}
             <strong>{lastPredictionResult.actualRuns} runs</strong> (
             <span className="mono">{lastPredictionResult.bucket}</span>)
             {user && settledMatchForBanner ? (
@@ -173,11 +173,11 @@ export function PredictionsPanel({
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <span className="status-dot status-dot--live" aria-hidden="true" />
               <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
-                INN {activeTarget.innings} · OVER {activeTarget.over} OPEN
+                {activeTarget.innings === 1 ? '1ST INNINGS' : '2ND INNINGS'} · OVER {activeTarget.over} OPEN
               </span>
             </span>
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {existingForOpen ? 'LOCKED IN' : 'Locks 1st ball'}
+              {existingForOpen ? 'LOCKED IN' : 'Closes 1st ball'}
             </span>
           </div>
         ) : (
@@ -257,7 +257,7 @@ export function PredictionsPanel({
         {user && predictions.length > 0 && (
           <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-hairline)' }}>
             <div className="panel-title" style={{ marginBottom: 8 }}>
-              Your Cycle #{openWindow?.cycle ?? ''} Picks
+              Your Match Picks
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {[...predictions].reverse().slice(0, 5).map((p) => (

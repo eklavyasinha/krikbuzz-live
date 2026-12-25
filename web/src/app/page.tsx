@@ -102,7 +102,7 @@ export default function HomePage() {
 
   const connLabel =
     connectionState === 'live'
-      ? `Live · #${match?.lastSeq ?? 0}`
+      ? 'Live'
       : connectionState === 'catching_up'
         ? 'Syncing…'
         : connectionState === 'reconnecting'
@@ -145,9 +145,9 @@ export default function HomePage() {
               className="btn btn-ghost btn-sm hide-mobile-inline"
               onClick={() => setAnnouncementsEnabled((v) => !v)}
               aria-pressed={announcementsEnabled}
-              title="Toggle polite screen-reader milestone announcements"
+              title="Toggle spoken/screen-reader milestone announcements"
             >
-              SR Alerts: {announcementsEnabled ? 'On' : 'Off'}
+              Alerts: {announcementsEnabled ? 'On' : 'Off'}
             </button>
 
             {user ? (

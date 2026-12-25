@@ -1,4 +1,7 @@
-import { reconstructInningsState } from '../simulator/engine.js';
+import {
+  createInitialInningsState,
+  reconstructInningsState,
+} from '../simulator/engine.js';
 import {
   buildScoreSnapshot,
   computeRunRate,
@@ -355,21 +358,39 @@ export function computeMatchScorecardFacts(
   let currentBatters: [string, string] | null = null;
   let currentBowler: string | null = null;
 
-  if (activeBalls.length > 0 && match.status === 'live') {
-    const postState = reconstructInningsState(
-      match.id,
-      match.cycle,
-      match.currentInnings,
-      match.target,
-      activeBalls
-    );
-    if (!postState.isComplete) {
+  if (match.status === 'live') {
+    if (activeBalls.length === 0) {
+      const preState = createInitialInningsState(
+        match.id,
+        match.cycle,
+        match.currentInnings,
+        match.target
+      );
       currentBatters = [
-        postState.battingSquad.players[postState.strikerIndex]!.name,
-        postState.battingSquad.players[postState.nonStrikerIndex]!.name,
+        preState.battingSquad.players[preState.strikerIndex]!.name,
+        preState.battingSquad.players[preState.nonStrikerIndex]!.name,
       ];
-      currentBowler = postState.currentBowler;
+      currentBowler = preState.currentBowler;
+    } else {
+      const postState = reconstructInningsState(
+        match.id,
+        match.cycle,
+        match.currentInnings,
+        match.target,
+        activeBalls
+      );
+      if (!postState.isComplete) {
+        currentBatters = [
+          postState.battingSquad.players[postState.strikerIndex]!.name,
+          postState.battingSquad.players[postState.nonStrikerIndex]!.name,
+        ];
+        currentBowler = postState.currentBowler;
+      } else {
+        currentBowler = activeBalls[activeBalls.length - 1]!.bowler;
+      }
     }
+  } else if (activeBalls.length > 0) {
+    currentBowler = activeBalls[activeBalls.length - 1]!.bowler;
   }
 
   let currentPartnership: PartnershipSummary | null = null;

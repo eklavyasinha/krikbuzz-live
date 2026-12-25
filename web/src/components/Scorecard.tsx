@@ -29,9 +29,9 @@ export const Scorecard = memo(function Scorecard({
   return (
     <section className="panel" aria-label="Full match scorecard">
       <div className="panel-header">
-        <h2 className="panel-title">Full Scorecard · Cycle #{scorecard.cycle}</h2>
+        <h2 className="panel-title">Full Scorecard</h2>
         <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          Derived from ball ledger
+          Innings Stats
         </span>
       </div>
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>

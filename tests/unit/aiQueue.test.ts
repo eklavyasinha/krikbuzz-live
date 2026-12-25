@@ -46,13 +46,54 @@ function makeBall(overrides: Partial<BallEvent> = {}): BallEvent {
 }
 
 describe('AI Commentary & Quota Queue', () => {
-  it('validates grounded commentary and rejects contradicted scores or false wickets', () => {
-    const ball = makeBall();
-    expect(validateCommentaryOutput('Crisp cover drive for four by Nikhil Sawant.', ball)).toBe(
+  it('validates grounded commentary and rejects outcome/situation contradictions', () => {
+    const fourBall = makeBall();
+    expect(validateCommentaryOutput('Crisp cover drive for four by Nikhil Sawant.', fourBall)).toBe(
       'Crisp cover drive for four by Nikhil Sawant.'
     );
-    expect(validateCommentaryOutput('50/2 on the board!', ball)).toBeNull();
-    expect(validateCommentaryOutput('Wicket! Clean bowled!', ball)).toBeNull();
+    expect(validateCommentaryOutput('50/2 on the board!', fourBall)).toBeNull();
+    expect(validateCommentaryOutput('Wicket! Clean bowled!', fourBall)).toBeNull();
+    expect(validateCommentaryOutput('Smashed for a six over midwicket!', fourBall)).toBeNull();
+
+    // Single called a "maximum" or "boundary" must be rejected
+    const singleBall = makeBall({
+      runsOffBat: 1,
+      totalRuns: 1,
+      scoreAfter: { runs: 48, wickets: 1, overs: '5.1', legalBalls: 31, runRate: 9.29 },
+    });
+    expect(validateCommentaryOutput('Sawant hammers it for a maximum!', singleBall)).toBeNull();
+    expect(validateCommentaryOutput('Sawant hits a boundary to move to 48/1.', singleBall)).toBeNull();
+    expect(validateCommentaryOutput('Mumbai Mariners are reeling at 48/1!', singleBall)).toBeNull();
+    expect(validateCommentaryOutput('Sawant pushes into the gap for a quick single. 48/1.', singleBall)).toBe(
+      'Sawant pushes into the gap for a quick single. 48/1.'
+    );
+
+    // Six called merely "a boundary" (without calling six/maximum) or "four" must be rejected
+    const sixBall = makeBall({ runsOffBat: 6, totalRuns: 6 });
+    expect(validateCommentaryOutput('Sawant lofts Shenoy to the boundary.', sixBall)).toBeNull();
+    expect(validateCommentaryOutput('Sawant launches a massive six over long-on!', sixBall)).toBe(
+      'Sawant launches a massive six over long-on!'
+    );
+
+    // Wicket at 6 down must not claim the innings has ended
+    const midInningsWicket = makeBall({
+      runsOffBat: 0,
+      totalRuns: 0,
+      wicket: { isWicket: true, type: 'run_out', playerOut: 'Pranav Patwardhan' },
+      scoreAfter: { runs: 120, wickets: 6, overs: '17.3', legalBalls: 105, runRate: 6.86 },
+    });
+    expect(
+      validateCommentaryOutput(
+        "Run-out by Pranav Patwardhan ends Mumbai Mariners' innings at 120/6.",
+        midInningsWicket
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Direct hit! Pranav Patwardhan is run out at 120/6 (17.3).',
+        midInningsWicket
+      )
+    ).toBe('Direct hit! Pranav Patwardhan is run out at 120/6 (17.3).');
   });
 
   it('produces honest deterministic fallback commentary', () => {

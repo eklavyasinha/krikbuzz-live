@@ -16,7 +16,7 @@ export const InningsRecapCard = memo(function InningsRecapCard({
     >
       <div className="panel-header" style={{ padding: '10px 16px' }}>
         <span className="panel-title">
-          Innings {summary.innings} Summary · Cycle #{summary.cycle}
+          Innings {summary.innings} Summary
         </span>
         <span
           className="mono"

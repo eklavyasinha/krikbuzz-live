@@ -1116,6 +1116,24 @@ button {
   padding-top: 12px;
 }
 
+.leaderboard-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #FFFBF2;
+  border: 1px dashed var(--team-blz);
+}
+
+.leaderboard-empty-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--team-blz-text);
+  letter-spacing: 0.05em;
+}
+
 .rank-row-up {
   animation: rank-up-flash 1.4s ease-out;
 }

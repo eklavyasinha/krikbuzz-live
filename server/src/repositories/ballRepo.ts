@@ -321,6 +321,54 @@ export class BallRepository {
     return res.rowCount > 0;
   }
 
+  async reconcileStaleNullCommentary(
+    matchId: string,
+    buildFallback: (ball: BallEvent) => string,
+    minAgeMs = 20_000,
+    limit = 100
+  ): Promise<BallEvent[]> {
+    const { rows } = await this.db.query<BallRow>(
+      `SELECT seq, match_id, cycle, innings, over, ball_in_over, legal_ball,
+              batter, non_striker, bowler, batting_team,
+              runs_off_bat, extras_type, extras_runs, total_runs,
+              is_wicket, wicket_type, player_out,
+              score_runs, score_wickets, score_legal_balls,
+              commentary, commentary_source, commentary_provider, commentary_model, created_at
+       FROM balls
+       WHERE match_id = $1 AND commentary IS NULL
+       ORDER BY seq ASC
+       LIMIT $2`,
+      [matchId, limit]
+    );
+
+    const cutoffMs = Date.now() - minAgeMs;
+    const updated: BallEvent[] = [];
+    for (const row of rows) {
+      const mapped = mapBallRow(row);
+      if (Date.parse(mapped.createdAt) > cutoffMs) continue;
+      const fallbackText = buildFallback(mapped);
+      const res = await this.db.query(
+        `UPDATE balls
+         SET commentary = $3,
+             commentary_source = 'fallback',
+             commentary_provider = 'fallback',
+             commentary_model = NULL
+         WHERE match_id = $1 AND seq = $2 AND commentary IS NULL`,
+        [matchId, mapped.seq, fallbackText]
+      );
+      if (res.rowCount > 0) {
+        updated.push({
+          ...mapped,
+          commentary: fallbackText,
+          commentarySource: 'fallback',
+          commentaryProvider: 'fallback',
+          commentaryModel: null,
+        });
+      }
+    }
+    return updated;
+  }
+
   async updateMatchTransition(
     matchId: string,
     updates: {

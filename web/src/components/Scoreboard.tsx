@@ -91,17 +91,19 @@ export const Scoreboard = memo(function Scoreboard({
   const nonStrikerName = scorecard?.currentBatters?.[1];
   const strikerStat = activeInnings?.batters.find((b) => b.name === strikerName);
   const nonStrikerStat = activeInnings?.batters.find((b) => b.name === nonStrikerName);
-  const bowlerStat = activeInnings?.bowlers.find((b) => b.name === scorecard?.currentBowler);
-
   const displayTopBatters =
     !strikerName && activeInnings
       ? [...activeInnings.batters].sort((a, b) => b.runs - a.runs).slice(0, 2)
       : [];
-  const displayTopBowler =
-    !scorecard?.currentBowler && activeInnings
-      ? [...activeInnings.bowlers].sort((a, b) => b.wickets - a.wickets || a.economy - b.economy)[0] ?? null
-      : null;
-
+  const displayTopBowler = activeInnings
+    ? [...activeInnings.bowlers].sort((a, b) => b.wickets - a.wickets || a.economy - b.economy)[0] ?? null
+    : null;
+  const currentInningsBall = balls.find((b) => b.innings === match.currentInnings);
+  const activeBowlerName =
+    scorecard?.currentBowler ?? currentInningsBall?.bowler ?? displayTopBowler?.name ?? null;
+  const activeBowlerStat = activeBowlerName
+    ? (activeInnings?.bowlers.find((b) => b.name === activeBowlerName) ?? null)
+    : null;
   const recentStrip = [...balls].slice(0, 12).reverse();
 
   const statusText =
@@ -150,8 +152,8 @@ export const Scoreboard = memo(function Scoreboard({
             <div className="hero-match-meta">
               <span style={{ color: '#D0D5DD' }}>Krikbuzz T20</span>
               <span>·</span>
-              <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>
-                Cycle #{match.cycle}
+              <span style={{ color: '#98A2B3' }}>
+                {match.status === 'completed' ? 'Final Scorecard' : 'Live 20-Over Match'}
               </span>
             </div>
 
@@ -431,44 +433,44 @@ export const Scoreboard = memo(function Scoreboard({
 
         <div className="crease-card">
           <div className="crease-card-head">
-            <span>{scorecard?.currentBowler ? 'Bowling Attack' : 'Pick of Bowlers'}</span>
+            <span>Bowling Attack</span>
             <span>W-R (O) · Econ</span>
           </div>
-          {scorecard?.currentBowler ? (
+          {activeBowlerName ? (
             <>
               <div className="player-duel-row">
                 <div className="player-ident">
                   <span className={`initials-badge initials-badge--${bowlBadgeVariant}`} aria-hidden="true">
-                    {getInitials(scorecard.currentBowler)}
+                    {getInitials(activeBowlerName)}
                   </span>
                   <span style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {scorecard.currentBowler}
+                    {activeBowlerName}
                   </span>
                 </div>
                 <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {bowlerStat
-                    ? `${bowlerStat.wickets}-${bowlerStat.runsConceded} (${bowlerStat.overs})`
+                  {activeBowlerStat
+                    ? `${activeBowlerStat.wickets}-${activeBowlerStat.runsConceded} (${activeBowlerStat.overs})`
                     : '0-0 (0.0)'}
                 </span>
               </div>
               <div className="player-duel-row" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 <span>
-                  {scorecard.lastWicket
+                  {scorecard?.lastWicket
                     ? `Last wkt: ${scorecard.lastWicket.batter} ${scorecard.lastWicket.runs}(${scorecard.lastWicket.ballsFaced})`
                     : 'No wickets fallen'}
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  {bowlerStat && (
+                  {activeBowlerStat && (
                     <span className="meter-track hide-mobile-inline" title="Economy vs 14.0">
                       <span
                         className="meter-fill"
                         style={{
                           display: 'block',
-                          width: `${Math.min(100, Math.round((bowlerStat.economy / 14) * 100))}%`,
+                          width: `${Math.min(100, Math.round((activeBowlerStat.economy / 14) * 100))}%`,
                           background:
-                            bowlerStat.economy <= 7
+                            activeBowlerStat.economy <= 7
                               ? 'var(--success)'
-                              : bowlerStat.economy <= 9.5
+                              : activeBowlerStat.economy <= 9.5
                                 ? 'var(--team-mar)'
                                 : 'var(--team-blz)',
                         }}
@@ -476,33 +478,15 @@ export const Scoreboard = memo(function Scoreboard({
                     </span>
                   )}
                   <span className="mono">
-                    {bowlerStat ? bowlerStat.economy.toFixed(2) : '0.00'}
+                    {activeBowlerStat ? activeBowlerStat.economy.toFixed(2) : '0.00'}
                   </span>
                 </div>
-              </div>
-            </>
-          ) : displayTopBowler ? (
-            <>
-              <div className="player-duel-row">
-                <div className="player-ident">
-                  <span className={`initials-badge initials-badge--${bowlBadgeVariant}`} aria-hidden="true">
-                    {getInitials(displayTopBowler.name)}
-                  </span>
-                  <span style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {displayTopBowler.name}
-                  </span>
-                </div>
-                <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {displayTopBowler.wickets}-{displayTopBowler.runsConceded} ({displayTopBowler.overs})
-                </span>
-              </div>
-              <div className="player-duel-row" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                <span>Best spell this innings</span>
-                <span className="mono">Econ {displayTopBowler.economy.toFixed(2)}</span>
               </div>
             </>
           ) : (
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>—</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              Awaiting opening over
+            </div>
           )}
         </div>
       </div>

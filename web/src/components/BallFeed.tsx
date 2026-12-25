@@ -13,18 +13,44 @@ function outcomeBadge(ball: BallEvent): { label: string; className: string } {
   return { label: String(ball.totalRuns), className: 'ball-chip ball-chip--feed' };
 }
 
-function formatSourceLabel(ball: BallEvent): { label: string; isAi: boolean } {
-  if (ball.commentarySource === 'ai') {
+function buildClientFallbackText(ball: BallEvent): string {
+  const scoreLabel = `${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs})`;
+  if (ball.wicket.isWicket) {
+    const how = ball.wicket.type ? ` (${ball.wicket.type})` : '';
+    return `WICKET! ${ball.bowler} dismisses ${ball.wicket.playerOut ?? ball.batter}${how}. ${scoreLabel}.`;
+  }
+  if (ball.extras.type === 'wide') {
+    return `Wide called against ${ball.bowler}, +${ball.totalRuns} extra to ${ball.battingTeam}. ${scoreLabel}.`;
+  }
+  if (ball.extras.type === 'no_ball') {
+    return `No-ball from ${ball.bowler}, ${ball.totalRuns} run(s) added. ${scoreLabel}.`;
+  }
+  if (ball.runsOffBat === 6) {
+    return `SIX! ${ball.batter} launches ${ball.bowler} over the rope! ${scoreLabel}.`;
+  }
+  if (ball.runsOffBat === 4) {
+    return `FOUR! ${ball.batter} pierces the field off ${ball.bowler}. ${scoreLabel}.`;
+  }
+  if (ball.totalRuns === 0) {
+    return `Dot ball — ${ball.bowler} keeps ${ball.batter} quiet. ${scoreLabel}.`;
+  }
+  return `${ball.batter} collects ${ball.totalRuns} ${ball.totalRuns === 1 ? 'run' : 'runs'} off ${ball.bowler}. ${scoreLabel}.`;
+}
+
+function formatSourceLabel(ball: BallEvent, fallbackApplied: boolean): { label: string; isAi: boolean } {
+  if (!fallbackApplied && ball.commentarySource === 'ai') {
     const providerTag =
       ball.commentaryProvider === 'groq'
         ? 'Groq'
-        : ball.commentaryProvider === 'gemini-flash'
-          ? 'Flash'
-          : ball.commentaryProvider === 'gemini'
-            ? 'Gemma'
-            : ball.commentaryProvider && ball.commentaryProvider !== 'mock'
-              ? ball.commentaryProvider
-              : 'Model';
+        : ball.commentaryProvider === 'openrouter'
+          ? 'OpenRouter'
+          : ball.commentaryProvider === 'gemini-flash'
+            ? 'Flash'
+            : ball.commentaryProvider === 'gemini'
+              ? 'Gemma'
+              : ball.commentaryProvider && ball.commentaryProvider !== 'mock'
+                ? ball.commentaryProvider
+                : 'Model';
     return { label: `AI · ${providerTag}`, isAi: true };
   }
   return { label: 'Fallback', isAi: false };
@@ -76,16 +102,18 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
               !prev || prev.over !== ball.over || prev.innings !== ball.innings;
             const overKey = `${ball.cycle}-${ball.innings}-${ball.over}`;
             const ovStats = overSummaries.get(overKey);
-            const sourceMeta = ball.commentary && ball.commentarySource
-              ? formatSourceLabel(ball)
-              : null;
+            const ageMs = Date.now() - Date.parse(ball.createdAt);
+            const isFreshPending = !ball.commentary && idx < 2 && (!Number.isFinite(ageMs) || ageMs < 18_000);
+            const resolvedCommentary = ball.commentary ?? (isFreshPending ? null : buildClientFallbackText(ball));
+            const fallbackApplied = !ball.commentary && resolvedCommentary !== null;
+            const sourceMeta = resolvedCommentary ? formatSourceLabel(ball, fallbackApplied) : null;
 
             return (
               <React.Fragment key={ball.seq}>
                 {showOverHeader && (
                   <div className="over-divider">
                     <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: 12 }}>
-                      INN {ball.innings} · OVER {ball.over}
+                      {ball.innings === 1 ? '1ST INNINGS' : '2ND INNINGS'} · OVER {ball.over}
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
                       {ovStats
@@ -99,7 +127,6 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                 <article className={`feed-row${rowHighlight}`} data-seq={ball.seq}>
                   <div className="mono" style={{ fontSize: 12.5, color: 'var(--text-muted)', paddingTop: 4 }}>
                     <div style={{ color: 'var(--text-primary)', fontWeight: 700 }}>{overNotation}</div>
-                    <div style={{ fontSize: 10 }}>#{ball.seq}</div>
                   </div>
                   <div>
                     <span className={badge.className}>{badge.label}</span>
@@ -116,8 +143,8 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                       {sourceMeta && (
                         <span
                           className="mono"
-                          data-source={ball.commentarySource}
-                          title={ball.commentaryModel ? `Model: ${ball.commentaryModel}` : undefined}
+                          data-source={fallbackApplied ? 'fallback' : ball.commentarySource}
+                          title={ball.commentaryModel && !fallbackApplied ? `Model: ${ball.commentaryModel}` : undefined}
                           style={{
                             fontSize: 10.5,
                             letterSpacing: '0.02em',
@@ -133,9 +160,9 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                         </span>
                       )}
                     </div>
-                    {ball.commentary ? (
+                    {resolvedCommentary ? (
                       <p style={{ margin: '5px 0 0', fontSize: 14, color: 'var(--text-primary)', lineHeight: 1.5 }}>
-                        {ball.commentary}
+                        {resolvedCommentary}
                       </p>
                     ) : (
                       <div

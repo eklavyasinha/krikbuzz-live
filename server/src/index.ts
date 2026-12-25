@@ -12,7 +12,7 @@ import { QuotaRepository } from './repositories/quotaRepo.js';
 import { SummaryRepository } from './repositories/summaryRepo.js';
 import { UserRepository } from './repositories/userRepo.js';
 import { AskMatchService } from './services/ai/ask.js';
-import { CommentaryService } from './services/ai/commentary.js';
+import { buildFallbackCommentary, CommentaryService } from './services/ai/commentary.js';
 import { InningsSummaryService } from './services/ai/inningsSummary.js';
 import { ChatModerationService } from './services/ai/moderation.js';
 import {
@@ -209,8 +209,36 @@ export async function startServer(
 
   await simulator.initializeFromDb();
 
+  const sweepOrphanCommentary = async () => {
+    try {
+      const fixed = await ballRepo.reconcileStaleNullCommentary('demo', buildFallbackCommentary, 18_000, 100);
+      for (const b of fixed) {
+        wsHub.broadcast('demo', {
+          type: 'commentary',
+          matchId: 'demo',
+          seq: b.seq,
+          commentary: b.commentary ?? '',
+          commentarySource: 'fallback',
+          commentaryProvider: 'fallback',
+          commentaryModel: null,
+        });
+      }
+      if (fixed.length > 0) {
+        log.info('Settled stale NULL commentary rows via deterministic fallback', { count: fixed.length });
+      }
+    } catch (err) {
+      log.warn('Stale commentary sweep skipped', { err });
+    }
+  };
+  await sweepOrphanCommentary();
+
+  let staleSweepTimer: NodeJS.Timeout | null = null;
   if (env.NODE_ENV !== 'test') {
     retentionService.startPeriodic();
+    staleSweepTimer = setInterval(() => {
+      void sweepOrphanCommentary();
+    }, 25_000);
+    staleSweepTimer.unref();
   }
 
   const app = createApp({
@@ -269,6 +297,10 @@ export async function startServer(
     shuttingDown = true;
     log.info('Graceful shutdown initiated');
 
+    if (staleSweepTimer) {
+      clearInterval(staleSweepTimer);
+      staleSweepTimer = null;
+    }
     retentionService.stop();
     authIpLimiter.close();
     chatLimiter.close();

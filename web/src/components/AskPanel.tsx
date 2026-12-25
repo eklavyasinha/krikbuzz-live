@@ -155,13 +155,13 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
       <div className="panel-header">
         <h2 className="panel-title">Ask the Match</h2>
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          DB-grounded Q&A
+          Match Stats Q&amp;A
         </span>
       </div>
 
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)' }}>
-          Facts are computed directly from persisted deliveries in this cycle. Speculative or
+          Instant answers verified against official ball-by-ball scoring data. Speculative or
           out-of-scope prompts are refused honestly.
         </p>
 
