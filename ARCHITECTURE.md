@@ -25,7 +25,7 @@ flowchart LR
   DB["Supabase Free PostgreSQL (+ ai_daily_usage)"]
   Gemini["Gemini API (Gemma 26B / Flash Pool / 3.1 Reserve)"]
   Groq["Groq API (Qwen 3.8 / GPT-OSS / Allam)"]
-  Cerebras["Cerebras API (GPT-OSS 120B / Qwen 3.8 / Inkling 2)"]
+  OpenRouter["OpenRouter API (:free Nemotron Reserve)"]
 
   Client <-->|HTTPS / WSS| HTTP
   Client <-->|WSS| WSHub
@@ -35,7 +35,7 @@ flowchart LR
   Sim -->|Async enqueue| AIQ
   AIQ -->|Parallel Race: Gemma 26B / Flash| Gemini
   AIQ -->|Parallel Race: High-Impact Pool| Groq
-  AIQ -->|Parallel Race: Surplus + Failover| Cerebras
+  AIQ -->|Parallel Race: High-Impact Reserve| OpenRouter
   AIQ -->|UPDATE commentary + provider| DB
   AIQ -->|Broadcast commentary| WSHub
   HTTP -->|Parameterized SQL| DB
@@ -113,19 +113,19 @@ Implemented in `server/src/services/ai/*` (`omniRouter.ts`, `queue.ts`, `provide
     - Transient errors (`502`/`503`/`504`/timeout/invalid text) step micro-cooldowns (`0s`, `3s`, `10s`) while `consecutiveFailures < 3` (`degraded`).
     - At `consecutiveFailures >= 3`, the model flips to `circuit_open` with exponential backoff (`[15s, 45s, 2m, 5m, 15m]`) so repeatedly dead endpoints (e.g. legacy `gemma-4-31b-it` at `0/161`) cannot waste attempts.
     - When `cooldownUntil <= now`, **a single guarded `half_open` probe** (`probeInFlight`) tests recovery without stampeding; success restores `healthy`, failure doubles backoff.
-    - HTTP `429` parses Google `QuotaFailure` / `RetryInfo` (`PerMinute` sets exact `retryAfterMs`, `PerDay` / Groq or Cerebras `RPD_EXHAUSTED` headers flip to `exhausted` until UTC midnight and self-calibrate `dailyLimit`).
+    - HTTP `429` parses Google `QuotaFailure` / `RetryInfo` (`PerMinute` sets exact `retryAfterMs`, `PerDay` / Groq or OpenRouter `RPD_EXHAUSTED` headers flip to `exhausted` until UTC midnight and self-calibrate `dailyLimit`).
 - **4-Pool Failover Order & UTC Pacing:**
   1. **Pool 1 (Gemini Gemma 26B):** `gemma-4-26b-a4b-it` (`AI_COMMENTARY_RPM=28`, `10s` timeout, `ThinkingLevel.MINIMAL`, `dailyLimit: 14,000`, `pacingMode: 'unpaced'`, `allowedPriorities: 'all'`). `gemma-4-31b-it` is permanently removed from commentary traffic.
-  2. **Pool 2 (Gemini Flash — Key Moments Reserve):** `gemini-3.5-flash-lite` (`15 RPM` measured, `400/day` = `80%` of standard `500` RPD AI Studio tier) + `gemini-3-flash-preview` (`5 RPM` measured, `60/day` conservative with automatic `PerDay` `429` self-calibration). `gemini-flash-lite-latest` is omitted after runtime verification showed it shares `gemini-3.5-flash-lite`'s `15 RPM` quota bucket. `gemini-3.1-flash-lite` (`15 RPM / 250K TPM / 500 RPD`) is hard-excluded so Moderation, Ask & G2 never lose capacity.
+  2. **Pool 2 (Gemini Flash — Key Moments Reserve):** `gemini-3.5-flash-lite` (`15 RPM` measured, `400/day` = `80%` of `500` RPD AI Studio Flash-Lite tier) + `gemini-3-flash-preview` (`5 RPM` measured, **`20` RPD confirmed via `isPerDay` `429`** -> budgeted `16/day` = `80%` with automatic `PerDay` self-calibration). `gemini-flash-lite-latest` is omitted after runtime verification showed it shares `gemini-3.5-flash-lite`'s `15 RPM` quota bucket. `gemini-3.1-flash-lite` (`15 RPM / 250K TPM / 500 RPD`) is hard-excluded so Moderation, Ask & G2 never lose capacity.
   3. **Pool 3 (Groq — Key Moments Reserve, active when `GROQ_API_KEY` set):** `qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b` (`80/day/model` = `80%` of `100` RPD free tier, `utc_day_cumulative`, `allowedPriorities: 'high_only'`).
-  4. **Pool 4 (Cerebras — Active automatically when `CEREBRAS_API_KEY` set):** `gpt-oss-120b`, `qwen-3.8-27b`, `inkling-2-small` (`https://api.cerebras.ai/v1/chat/completions`, explicit `max_completion_tokens: 220` to prevent 16K upfront reserve `429`s, reading `x-ratelimit-remaining-*-day` headers, `1500/day/model` `utc_day_cumulative` ~80% of 1M TPD capacity, `allowedPriorities: 'all'`, `allowRoutineSurplus: true`).
+  4. **Pool 4 (OpenRouter `:free` — Surgical Key-Moment Reserve, active automatically when `OPENROUTER_API_KEY` set):** `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nvidia/nemotron-3.5-super-vl:free` (`https://openrouter.ai/api/v1/chat/completions`, `reasoning: { enabled: false }`). Audited directly via `GET /api/v1/auth/key`: free-tier OpenRouter enforces an **account-wide `50 RPD` (`20 RPM`) cap shared across all `:free` models**, so OpenRouter cannot supply high-volume coverage (`50/day` vs `28,800` balls/day). `QuotaBudgetTracker` enforces an account-wide `sharedProviderDailyCap` (default `40/day`, `<= 3/hr`, synced from `/api/v1/auth/key` on boot) and restricts OpenRouter strictly to `high_only` Key Moments alongside the Flash pool budget increase (`400/day`).
   5. **Last Resort (Deterministic Fallback):** `buildFallbackCommentary` writes `commentary_source = 'fallback'`, `commentary_provider = 'fallback'`, `commentary_model = null`.
 - **Parallel Racing (`raceCandidates` in `queue.ts`):**
   - **Key Moments (`classifyBallPriority`):** Select up to **3** healthy models across **distinct provider pools** (skipping pools whose RPM slot queue exceeds `3.5s`) and fire all requests concurrently with per-call `AbortController` signals.
-  - **Routine Deliveries (`normal`):** Select **2** distinct healthy models if a routine-surplus pool (`Pool 1` + surplus `Cerebras` with `< 50%` hourly budget used & `< 75%` daily cap used) has headroom; automatically drops to a **single call** (`gemma-4-26b-a4b-it`) whenever quota tightens in that hour.
+  - **Routine Deliveries (`normal`):** Race **2** distinct healthy models only when a secondary routine-surplus pool has `< 50%` hourly budget used & `< 75%` daily cap used; drops cleanly to a **single call** (`gemma-4-26b-a4b-it`) so scarce Flash (`400/day`), Groq (`80/model`), and OpenRouter (`40/day` shared) quotas never burn on routine deliveries.
   - First valid grounded completion wins (`validateCommentaryOutput`), immediately aborts slower/failing siblings without penalizing aborted models, records exact winner `provider`/`model`, and invokes `persistAndBroadcast` strictly once per ball.
 - **Observability:** `GET /api/health` exposes `aiQuota.recentWindow` (up to `200` recent settled balls with `overall` + `keyMoments` `aiPct` & `avgAiLatencyMs`), `aiQuota.racing` (`racedBalls`, `parallelCallsDispatched`, `avgWinnerLatencyMs`), and per-model OmniRoute state (`healthy | degraded | circuit_open | half_open | exhausted`, `recentSuccessRate`, `ewmaLatencyMs`, `remainingDaily`).
-- **P4 G2 — AI Innings Summary (`inningsSummary.ts`, `summaryRepo.ts`):** Deterministic facts (Top Scorer, Best Bowler, Turning-Point Over) anchored before optional LLM phrasing across Gemini Flash-Lite -> Groq -> Cerebras targets, validated with exact count (`3`) and decimal/player attribution checks.
+- **P4 G2 — AI Innings Summary (`inningsSummary.ts`, `summaryRepo.ts`):** Deterministic facts (Top Scorer, Best Bowler, Turning-Point Over) anchored before optional LLM phrasing across Gemini Flash-Lite -> Groq -> OpenRouter `:free` targets, validated with exact count (`3`) and decimal/player attribution checks.
 
 ---
 

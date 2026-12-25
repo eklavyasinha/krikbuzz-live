@@ -276,20 +276,20 @@ describe('AI Commentary & Quota Queue', () => {
     await db.close();
   });
 
-  it('activates Cerebras pool when CEREBRAS_API_KEY is set, excludes reserve & 31b, and runs parallel racing cleanly', async () => {
-    const withoutCerebras = buildCommentaryProviderEntries(
+  it('activates OpenRouter :free pool when OPENROUTER_API_KEY is set, enforces shared account daily cap, excludes reserve & 31b, and runs parallel racing cleanly', async () => {
+    const withoutOpenRouter = buildCommentaryProviderEntries(
       loadEnv({
         AI_COMMENTARY_PROVIDER: 'gemini',
         AI_COMMENTARY_MODELS: undefined,
         AI_FLASH_COMMENTARY_MODELS: undefined,
         GEMINI_API_KEY: 'gm_test',
         GROQ_API_KEY: '',
-        CEREBRAS_API_KEY: '',
+        OPENROUTER_API_KEY: '',
       })
     );
-    expect(withoutCerebras.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash']);
-    expect(withoutCerebras[0]?.models).toEqual(['gemma-4-26b-a4b-it']);
-    expect(withoutCerebras[1]?.models).toEqual(['gemini-3.5-flash-lite', 'gemini-3-flash-preview']);
+    expect(withoutOpenRouter.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash']);
+    expect(withoutOpenRouter[0]?.models).toEqual(['gemma-4-26b-a4b-it']);
+    expect(withoutOpenRouter[1]?.models).toEqual(['gemini-3.5-flash-lite', 'gemini-3-flash-preview']);
 
     const withAll = buildCommentaryProviderEntries(
       loadEnv({
@@ -298,20 +298,21 @@ describe('AI Commentary & Quota Queue', () => {
         AI_FLASH_COMMENTARY_MODELS: undefined,
         GEMINI_API_KEY: 'gm_test',
         GROQ_API_KEY: 'gsk_test',
-        CEREBRAS_API_KEY: 'cb_test',
+        OPENROUTER_API_KEY: 'or_test',
       })
     );
-    expect(withAll.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash', 'groq', 'cerebras']);
-    expect(
-      buildDefaultQuotaSpecs(
-        loadEnv({
-          GEMINI_API_KEY: 'gm_test',
-          GROQ_API_KEY: 'gsk_test',
-          CEREBRAS_API_KEY: 'cb_test',
-          AI_ASK_MODEL: 'gemini-3.1-flash-lite',
-        })
-      ).some((s) => s.model === 'gemini-3.1-flash-lite')
-    ).toBe(false);
+    expect(withAll.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash', 'groq', 'openrouter']);
+    const specsWithOr = buildDefaultQuotaSpecs(
+      loadEnv({
+        GEMINI_API_KEY: 'gm_test',
+        GROQ_API_KEY: 'gsk_test',
+        OPENROUTER_API_KEY: 'or_test',
+        AI_ASK_MODEL: 'gemini-3.1-flash-lite',
+      })
+    );
+    expect(specsWithOr.some((s) => s.model === 'gemini-3.1-flash-lite')).toBe(false);
+    expect(specsWithOr.find((s) => s.provider === 'openrouter')?.sharedProviderDailyCap).toBe(40);
+    expect(specsWithOr.find((s) => s.provider === 'openrouter')?.allowedPriorities).toBe('high_only');
 
     const db = createDbPool({
       resolvedDbDriver: 'pglite',
@@ -345,16 +346,21 @@ describe('AI Commentary & Quota Queue', () => {
       throw new Error('503 UNAVAILABLE');
     }, 'gemini-flash');
 
-    const fastCerebras = new MockAiProvider(async () => {
+    const fastOpenRouter = new MockAiProvider(async () => {
       await new Promise((r) => setTimeout(r, 15));
       return 'Crushed cleanly through extra cover for four by Nikhil Sawant!';
-    }, 'cerebras');
+    }, 'openrouter');
 
     const service = new CommentaryService(slowGemini, ballRepo, null, {
       providers: [
         { provider: slowGemini, models: ['gemma-4-26b-a4b-it'], maxRpm: 600, timeoutMs: 1000 },
         { provider: failFlash, models: ['gemini-3.5-flash-lite'], maxRpm: 600, timeoutMs: 1000 },
-        { provider: fastCerebras, models: ['gpt-oss-120b'], maxRpm: 600, timeoutMs: 1000 },
+        {
+          provider: fastOpenRouter,
+          models: ['nvidia/nemotron-3.5-lightning:free'],
+          maxRpm: 600,
+          timeoutMs: 1000,
+        },
       ],
       concurrency: 1,
       retryBackoffMs: 10,
@@ -392,31 +398,41 @@ describe('AI Commentary & Quota Queue', () => {
     const { balls } = await ballRepo.getBallsSince('demo', 0);
     expect(balls).toHaveLength(1);
     expect(balls[0]?.commentarySource).toBe('ai');
-    expect(balls[0]?.commentaryProvider).toBe('cerebras');
-    expect(balls[0]?.commentaryModel).toBe('gpt-oss-120b');
+    expect(balls[0]?.commentaryProvider).toBe('openrouter');
+    expect(balls[0]?.commentaryModel).toBe('nvidia/nemotron-3.5-lightning:free');
     expect(slowAborted).toBe(true);
     expect(service.getHealthSnapshot().recentWindow.keyAiPct).toBe(100);
 
-    // Routine balls race 2 healthy pools when surplus budget exists, or drop to 1 when tight
-    const tightTracker = new QuotaBudgetTracker([
+    // Routine balls race 2 healthy pools when surplus budget exists, or drop to 1 when tight;
+    // OpenRouter's sharedProviderDailyCap locks across ALL :free models once account daily budget hits cap
+    const sharedTracker = new QuotaBudgetTracker([
       { provider: 'gemini', model: 'gemma-4-26b-a4b-it', dailyLimit: 14_000, pacingMode: 'unpaced', allowedPriorities: 'all' },
-      { provider: 'cerebras', model: 'gpt-oss-120b', dailyLimit: 1500, pacingMode: 'utc_day_cumulative', hourlyCap: 4, minDailyBuffer: 4, allowedPriorities: 'all', allowRoutineSurplus: true },
+      { provider: 'gemini-flash', model: 'gemini-3.5-flash-lite', dailyLimit: 400, pacingMode: 'utc_day_cumulative', hourlyCap: 4, minDailyBuffer: 4, allowedPriorities: 'all', allowRoutineSurplus: true },
+      { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free', dailyLimit: 2, sharedProviderDailyCap: 2, sharedProviderHourlyCap: 2, pacingMode: 'utc_day_cumulative', hourlyCap: 2, minDailyBuffer: 2, allowedPriorities: 'high_only' },
+      { provider: 'openrouter', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', dailyLimit: 2, sharedProviderDailyCap: 2, sharedProviderHourlyCap: 2, pacingMode: 'utc_day_cumulative', hourlyCap: 2, minDailyBuffer: 2, allowedPriorities: 'high_only' },
     ]);
     const tightRouter = new QuotaAwareAiQueue({
       providerPools: [
         { providerName: 'gemini', models: ['gemma-4-26b-a4b-it'], maxRpm: 600 },
-        { providerName: 'cerebras', models: ['gpt-oss-120b'], maxRpm: 600 },
+        { providerName: 'gemini-flash', models: ['gemini-3.5-flash-lite'], maxRpm: 600 },
+        { providerName: 'openrouter', models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'], maxRpm: 600 },
       ],
       concurrency: 1,
-      budgetTracker: tightTracker,
+      budgetTracker: sharedTracker,
     }).router;
     const nowNoonUtc = Date.UTC(2026, 11, 25, 12, 0, 0);
     expect(tightRouter.selectRaceCandidates('normal', nowNoonUtc).length).toBe(2);
-    // Exhaust routine hourly threshold (50% of hourlyCap = 2 attempts) -> routine drops to single-call
-    tightTracker.recordAttemptStart('cerebras', 'gpt-oss-120b', 'commentary', nowNoonUtc);
-    tightTracker.recordAttemptStart('cerebras', 'gpt-oss-120b', 'commentary', nowNoonUtc);
+    expect(tightRouter.selectRaceCandidates('high', nowNoonUtc).length).toBe(3);
+
+    // Exhaust routine hourly threshold -> routine drops to single-call while Key Moments stay 3
+    sharedTracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', nowNoonUtc);
+    sharedTracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', nowNoonUtc);
     expect(tightRouter.selectRaceCandidates('normal', nowNoonUtc).map((c) => c.providerName)).toEqual(['gemini']);
-    expect(tightRouter.selectRaceCandidates('high', nowNoonUtc).length).toBe(2);
+
+    // Exhaust OpenRouter shared 2-call cap across first model -> BOTH OpenRouter models stop cleanly
+    sharedTracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', nowNoonUtc);
+    sharedTracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', nowNoonUtc);
+    expect(sharedTracker.canAttempt('openrouter', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'high', nowNoonUtc)).toBe(false);
 
     await db.close();
   });

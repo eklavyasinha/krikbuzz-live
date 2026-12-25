@@ -39,14 +39,14 @@ services:
         value: "8000"
       - key: AI_GROQ_COMMENTARY_DAILY_PER_MODEL
         value: "80"
-      - key: AI_CEREBRAS_MODELS
-        value: gpt-oss-120b,qwen-3.8-27b,inkling-2-small
-      - key: AI_CEREBRAS_RPM
-        value: "24"
-      - key: AI_CEREBRAS_TIMEOUT_MS
+      - key: AI_OPENROUTER_MODELS
+        value: nvidia/nemotron-3.5-lightning:free,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,nvidia/nemotron-3.5-super-vl:free
+      - key: AI_OPENROUTER_RPM
+        value: "18"
+      - key: AI_OPENROUTER_TIMEOUT_MS
         value: "8000"
-      - key: AI_CEREBRAS_COMMENTARY_DAILY_PER_MODEL
-        value: "1500"
+      - key: AI_OPENROUTER_DAILY_LIMIT
+        value: "40"
       - key: AI_FLASH_COMMENTARY_MODELS
         value: gemini-3.5-flash-lite,gemini-3-flash-preview
       - key: AI_FLASH_COMMENTARY_RPM
@@ -56,7 +56,7 @@ services:
       - key: AI_FLASH_LITE_DAILY
         value: "400"
       - key: AI_FLASH_PREVIEW_DAILY
-        value: "60"
+        value: "16"
       - key: AI_MODERATION_PROVIDER
         value: gemini
       - key: AI_MODERATION_MODEL
@@ -73,7 +73,7 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      - key: CEREBRAS_API_KEY
+      - key: OPENROUTER_API_KEY
         sync: false
       - key: CORS_ORIGIN
         sync: false

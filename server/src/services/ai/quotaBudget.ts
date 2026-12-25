@@ -15,6 +15,8 @@ export interface ModelQuotaSpec {
   minDailyBuffer?: number;
   allowedPriorities: 'all' | 'high_only';
   allowRoutineSurplus?: boolean;
+  sharedProviderDailyCap?: number;
+  sharedProviderHourlyCap?: number;
 }
 
 export interface ModelHeadroomInfo {
@@ -78,6 +80,55 @@ export class QuotaBudgetTracker {
     if (today !== this.currentUtcDate) {
       this.currentUtcDate = today;
       this.counters.clear();
+    }
+  }
+
+  private getProviderAggregateUsage(provider: string, nowMs = Date.now()): {
+    attempts: number;
+    attemptsThisHour: number;
+    anyDailyExhausted: boolean;
+  } {
+    this.rollDateIfNeeded(nowMs);
+    const hourKey = getUtcHourKey(nowMs);
+    let attempts = 0;
+    let attemptsThisHour = 0;
+    let anyDailyExhausted = false;
+    for (const [k, c] of this.counters.entries()) {
+      if (!k.startsWith(`${provider}:`)) continue;
+      attempts += c.attempts;
+      if (c.hourKey === hourKey) {
+        attemptsThisHour += c.attemptsThisHour;
+      }
+      if (c.dailyExhausted) {
+        anyDailyExhausted = true;
+      }
+    }
+    return { attempts, attemptsThisHour, anyDailyExhausted };
+  }
+
+  setSharedProviderDailyCap(provider: string, dailyCap: number, usedToday = 0, nowMs = Date.now()): void {
+    if (!Number.isFinite(dailyCap) || dailyCap < 0) return;
+    const hourCap = Math.max(2, Math.ceil(dailyCap / 16));
+    for (const spec of this.specsByKey.values()) {
+      if (spec.provider !== provider) continue;
+      spec.sharedProviderDailyCap = dailyCap;
+      spec.sharedProviderHourlyCap = hourCap;
+      spec.dailyLimit = dailyCap;
+      spec.hourlyCap = hourCap;
+    }
+    if (usedToday > 0) {
+      const agg = this.getProviderAggregateUsage(provider, nowMs);
+      if (agg.attempts < usedToday) {
+        // Record remaining offset against the first model in this pool so cumulative budget respects account usage
+        const firstSpec = [...this.specsByKey.values()].find((s) => s.provider === provider);
+        if (firstSpec) {
+          const c = this.getOrCreateCounter(provider, firstSpec.model, nowMs);
+          c.attempts += usedToday - agg.attempts;
+          if (usedToday >= dailyCap) {
+            c.dailyExhausted = true;
+          }
+        }
+      }
     }
   }
 
@@ -155,15 +206,25 @@ export class QuotaBudgetTracker {
     }
 
     const c = this.getOrCreateCounter(provider, model, nowMs);
-    const remainingDaily = c.dailyExhausted ? 0 : Math.max(0, spec.dailyLimit - c.attempts);
+    let effectiveCap = spec.dailyLimit;
+    let effectiveAttempts = c.attempts;
+    let isExhausted = c.dailyExhausted;
+
+    if (spec.sharedProviderDailyCap !== undefined) {
+      const agg = this.getProviderAggregateUsage(provider, nowMs);
+      effectiveCap = Math.min(spec.dailyLimit, spec.sharedProviderDailyCap);
+      effectiveAttempts = agg.attempts;
+      isExhausted = isExhausted || agg.anyDailyExhausted;
+    }
+
+    const remainingDaily = isExhausted ? 0 : Math.max(0, effectiveCap - effectiveAttempts);
     const remainingDailyFraction =
-      spec.dailyLimit > 0 ? Number((remainingDaily / spec.dailyLimit).toFixed(3)) : 0;
+      effectiveCap > 0 ? Number((remainingDaily / effectiveCap).toFixed(3)) : 0;
 
     let isTightForRoutine = false;
     if (priority === 'normal') {
       if (spec.pacingMode === 'utc_day_cumulative') {
-        const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(spec.dailyLimit / 10));
-        // Protect at least half of each hour's cumulative budget + final 25% of daily cap for Key Moments
+        const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(effectiveCap / 10));
         if (c.attemptsThisHour >= Math.max(1, Math.floor(hourlyCap * 0.5)) || remainingDailyFraction < 0.25) {
           isTightForRoutine = true;
         }
@@ -171,7 +232,7 @@ export class QuotaBudgetTracker {
     }
 
     return {
-      dailyExhausted: c.dailyExhausted,
+      dailyExhausted: isExhausted,
       remainingDaily,
       remainingDailyFraction,
       isTightForRoutine,
@@ -182,6 +243,14 @@ export class QuotaBudgetTracker {
     const spec = this.specsByKey.get(this.key(provider, model));
     const c = this.getOrCreateCounter(provider, model, nowMs);
     c.dailyExhausted = true;
+    if (spec?.sharedProviderDailyCap !== undefined) {
+      // Account-wide daily cap shared across all models of this provider (e.g. OpenRouter :free)
+      for (const s of this.specsByKey.values()) {
+        if (s.provider !== provider) continue;
+        const modelCounter = this.getOrCreateCounter(s.provider, s.model, nowMs);
+        modelCounter.dailyExhausted = true;
+      }
+    }
     if (spec && c.attempts > 0 && c.attempts < spec.dailyLimit) {
       spec.dailyLimit = Math.max(c.attempts, Math.floor(c.attempts * 0.9));
       log.warn('Self-calibrated model daily cap after upstream RPD exhaustion', {
@@ -222,24 +291,37 @@ export class QuotaBudgetTracker {
     }
     if (c.attempts >= spec.dailyLimit) return false;
 
+    if (spec.sharedProviderDailyCap !== undefined) {
+      const agg = this.getProviderAggregateUsage(provider, nowMs);
+      if (agg.anyDailyExhausted || agg.attempts >= spec.sharedProviderDailyCap) return false;
+      const sharedHourCap =
+        spec.sharedProviderHourlyCap ?? Math.max(2, Math.ceil(spec.sharedProviderDailyCap / 16));
+      if (agg.attemptsThisHour >= sharedHourCap) return false;
+    }
+
     if (spec.pacingMode === 'utc_day_cumulative') {
+      const capForPace = spec.sharedProviderDailyCap ?? spec.dailyLimit;
+      const attemptsForPace =
+        spec.sharedProviderDailyCap !== undefined
+          ? this.getProviderAggregateUsage(provider, nowMs).attempts
+          : c.attempts;
       const d = new Date(nowMs);
       const minutesElapsed = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
       const fractionOfDay = Math.min(1, minutesElapsed / 1440);
-      const minBuf = spec.minDailyBuffer ?? Math.min(spec.dailyLimit, 4);
+      const minBuf = spec.minDailyBuffer ?? Math.min(capForPace, 4);
       const cumulativeAllowed = Math.min(
-        spec.dailyLimit,
-        Math.max(minBuf, Math.ceil(spec.dailyLimit * fractionOfDay))
+        capForPace,
+        Math.max(minBuf, Math.ceil(capForPace * fractionOfDay))
       );
-      if (c.attempts >= cumulativeAllowed) return false;
+      if (attemptsForPace >= cumulativeAllowed) return false;
 
-      const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(spec.dailyLimit / 10));
+      const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(capForPace / 10));
       if (c.attemptsThisHour >= hourlyCap) return false;
 
       // Reserve high-value hours for Key Moments when allowRoutineSurplus is true
       if (priority === 'normal' && spec.allowRoutineSurplus) {
         const routineHourlyLimit = Math.max(1, Math.floor(hourlyCap * 0.5));
-        if (c.attemptsThisHour >= routineHourlyLimit || c.attempts >= Math.floor(spec.dailyLimit * 0.75)) {
+        if (c.attemptsThisHour >= routineHourlyLimit || attemptsForPace >= Math.floor(capForPace * 0.75)) {
           return false;
         }
       }

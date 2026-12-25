@@ -402,9 +402,11 @@ export class OmniRouter {
       const k = this.key(cand.providerName, cand.model);
       const health = this.modelsByKey.get(k)!;
       const budget = budgetMap.get(k);
+      const headroom = this.budgetTracker?.getModelHeadroom(cand.providerName, cand.model, 'high', now);
       const state = this.getState(health, now);
-      const remainingDaily =
-        budget && budget.dailyLimit !== null
+      const remainingDaily = headroom
+        ? headroom.remainingDaily
+        : budget && budget.dailyLimit !== null
           ? budget.dailyExhausted
             ? 0
             : Math.max(0, budget.dailyLimit - budget.attempts)
@@ -424,7 +426,7 @@ export class OmniRouter {
         rateLimits: budget?.rateLimits ?? 0,
         remainingDaily,
         attemptsThisHour: budget?.attemptsThisHour ?? 0,
-        dailyExhausted: budget?.dailyExhausted ?? false,
+        dailyExhausted: headroom ? headroom.dailyExhausted : (budget?.dailyExhausted ?? false),
         pacingMode: budget?.pacingMode ?? 'unpaced',
         allowedPriorities: budget?.allowedPriorities ?? 'all',
       };

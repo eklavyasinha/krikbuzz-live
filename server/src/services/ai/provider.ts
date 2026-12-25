@@ -296,12 +296,13 @@ export class GroqAiProvider implements AiProvider {
   }
 }
 
-export class CerebrasAiProvider implements AiProvider {
-  readonly name = 'cerebras';
+export class OpenRouterAiProvider implements AiProvider {
+  readonly name = 'openrouter';
 
   constructor(
     private readonly apiKey: string,
-    private readonly endpoint = 'https://api.cerebras.ai/v1/chat/completions'
+    private readonly appBaseUrl = 'https://krikbuzz-live-0dki.onrender.com',
+    private readonly endpoint = 'https://openrouter.ai/api/v1/chat/completions'
   ) {}
 
   async generateText(req: AiGenerationRequest): Promise<AiGenerationResult> {
@@ -313,13 +314,11 @@ export class CerebrasAiProvider implements AiProvider {
           { role: 'system', content: req.systemInstruction },
           { role: 'user', content: req.prompt },
         ],
-        // Explicit max_completion_tokens avoids Cerebras reserving ~16K output tokens upfront
-        max_completion_tokens: Math.max(220, req.maxOutputTokens),
+        max_tokens: Math.max(180, req.maxOutputTokens),
         temperature: req.temperature ?? 0.35,
+        // Disable hidden chain-of-thought so free Nemotron/reasoning models emit commentary cleanly in message.content
+        reasoning: { enabled: false },
       };
-      if (req.model.includes('gpt-oss')) {
-        payload.reasoning_effort = 'low';
-      }
 
       const timeoutSig = AbortSignal.timeout(req.timeoutMs);
       const signal = req.signal ? AbortSignal.any([timeoutSig, req.signal]) : timeoutSig;
@@ -328,38 +327,44 @@ export class CerebrasAiProvider implements AiProvider {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.apiKey}`,
+          'HTTP-Referer': this.appBaseUrl,
+          'X-Title': 'Krikbuzz Live',
         },
         body: JSON.stringify(payload),
         signal,
       });
 
-      const remReqDay = res.headers.get('x-ratelimit-remaining-requests-day');
-      const remTokDay = res.headers.get('x-ratelimit-remaining-tokens-day');
-      const resetReqDay = res.headers.get('x-ratelimit-reset-requests-day');
-      const resetReqMin = res.headers.get('x-ratelimit-reset-requests-minute');
+      const remHeader = res.headers.get('x-ratelimit-remaining');
+      const resetHeader = res.headers.get('x-ratelimit-reset');
 
       if (!res.ok) {
         const rawErr = await res.text().catch(() => '');
-        const detail = rawErr.replace(/\s+/g, ' ').slice(0, 240);
-        if (res.status === 429) {
+        const detail = rawErr.replace(/\s+/g, ' ').slice(0, 260);
+        if (res.status === 429 || res.status === 402) {
           const isDaily =
-            remReqDay === '0' ||
-            remTokDay === '0' ||
-            /requests per day|tokens per day|\bRPD\b|\bTPD\b/i.test(detail);
-          const resetSec = Number(resetReqMin ?? 0);
-          const retryTag = Number.isFinite(resetSec) && resetSec > 0 ? ` RETRY_AFTER_MS=${Math.ceil(resetSec * 1000)}` : '';
+            remHeader === '0' ||
+            /free-models-per-day|per day|\bRPD\b|daily limit/i.test(detail);
+          let retryMsTag = '';
+          if (resetHeader && Number.isFinite(Number(resetHeader))) {
+            const deltaMs = Number(resetHeader) > 1e12
+              ? Number(resetHeader) - Date.now()
+              : Number(resetHeader) * 1000 - Date.now();
+            if (deltaMs > 1000 && deltaMs < 180_000) {
+              retryMsTag = ` RETRY_AFTER_MS=${Math.ceil(deltaMs)}`;
+            }
+          }
           throw new Error(
-            `429 ${isDaily ? 'RPD_EXHAUSTED ' : ''}Cerebras quota/rate limit on ${req.model}${retryTag}${resetReqDay ? ` (resetDay=${resetReqDay})` : ''}: ${detail}`
+            `429 ${isDaily ? 'RPD_EXHAUSTED ' : ''}OpenRouter quota/rate limit on ${req.model}${retryMsTag}: ${detail}`
           );
         }
         if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 500) {
-          throw new Error(`${res.status} UNAVAILABLE Cerebras upstream on ${req.model}: ${detail}`);
+          throw new Error(`${res.status} UNAVAILABLE OpenRouter upstream on ${req.model}: ${detail}`);
         }
-        throw new Error(`Cerebras HTTP ${res.status} on ${req.model}: ${detail}`);
+        throw new Error(`OpenRouter HTTP ${res.status} on ${req.model}: ${detail}`);
       }
 
       const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string | null; reasoning?: string | null } }>;
+        choices?: Array<{ message?: { content?: string | null } }>;
         usage?: {
           prompt_tokens?: number;
           completion_tokens?: number;
@@ -370,7 +375,7 @@ export class CerebrasAiProvider implements AiProvider {
       const rawText = (data.choices?.[0]?.message?.content ?? '').trim();
       const text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       if (!text) {
-        throw new Error(`Empty response from Cerebras model ${req.model}`);
+        throw new Error(`Empty response from OpenRouter model ${req.model}`);
       }
 
       const inputTokens = data.usage?.prompt_tokens ?? 0;
@@ -384,28 +389,54 @@ export class CerebrasAiProvider implements AiProvider {
         inputTokens,
         outputTokens,
         totalTokens,
-        externalRemainingDaily:
-          remReqDay !== null && Number.isFinite(Number(remReqDay)) ? Number(remReqDay) : undefined,
       };
     } catch (err) {
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new Error(`504 DEADLINE_EXCEEDED Cerebras timeout/abort after ${req.timeoutMs}ms on ${req.model}`);
+        throw new Error(`504 DEADLINE_EXCEEDED OpenRouter timeout/abort after ${req.timeoutMs}ms on ${req.model}`);
       }
-      log.warn('Cerebras call failed', { model: req.model, err });
+      log.warn('OpenRouter call failed', { model: req.model, err });
       throw err;
     }
   }
 }
 
+export async function fetchOpenRouterKeyQuota(
+  apiKey: string
+): Promise<{ limit: number; used: number; remaining: number; isFreeTier: boolean } | null> {
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: {
+        is_free_tier?: boolean;
+        free_model_daily_requests?: { limit?: number; used?: number; remaining?: number };
+      };
+    };
+    const daily = json.data?.free_model_daily_requests;
+    if (!daily || typeof daily.limit !== 'number') return null;
+    return {
+      limit: daily.limit,
+      used: daily.used ?? 0,
+      remaining: daily.remaining ?? Math.max(0, daily.limit - (daily.used ?? 0)),
+      isFreeTier: Boolean(json.data?.is_free_tier ?? true),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createAiProvider(
-  mode: 'gemini' | 'groq' | 'cerebras' | 'mock' | 'disabled',
-  apiKeyOrKeys?: string | { geminiApiKey?: string; groqApiKey?: string; cerebrasApiKey?: string }
+  mode: 'gemini' | 'groq' | 'openrouter' | 'mock' | 'disabled',
+  apiKeyOrKeys?: string | { geminiApiKey?: string; groqApiKey?: string; openRouterApiKey?: string }
 ): AiProvider | null {
   if (mode === 'disabled') return null;
   if (mode === 'mock') return new MockAiProvider();
   const geminiKey = typeof apiKeyOrKeys === 'string' ? apiKeyOrKeys : apiKeyOrKeys?.geminiApiKey;
   const groqKey = typeof apiKeyOrKeys === 'string' ? undefined : apiKeyOrKeys?.groqApiKey;
-  const cerebrasKey = typeof apiKeyOrKeys === 'string' ? undefined : apiKeyOrKeys?.cerebrasApiKey;
+  const openRouterKey = typeof apiKeyOrKeys === 'string' ? undefined : apiKeyOrKeys?.openRouterApiKey;
 
   if (mode === 'groq') {
     if (!groqKey) {
@@ -415,12 +446,12 @@ export function createAiProvider(
     return new GroqAiProvider(groqKey);
   }
 
-  if (mode === 'cerebras') {
-    if (!cerebrasKey) {
-      log.info('CEREBRAS_API_KEY not set; Cerebras failover provider inactive');
+  if (mode === 'openrouter') {
+    if (!openRouterKey) {
+      log.info('OPENROUTER_API_KEY not set; OpenRouter failover provider inactive');
       return null;
     }
-    return new CerebrasAiProvider(cerebrasKey);
+    return new OpenRouterAiProvider(openRouterKey);
   }
 
   if (!geminiKey) {
@@ -431,28 +462,29 @@ export function createAiProvider(
 }
 
 export interface CommentaryChainEnv {
-  AI_COMMENTARY_PROVIDER: 'gemini' | 'groq' | 'cerebras' | 'mock' | 'disabled';
+  AI_COMMENTARY_PROVIDER: 'gemini' | 'groq' | 'openrouter' | 'mock' | 'disabled';
   commentaryModelList: string[];
   AI_COMMENTARY_RPM: number;
   AI_COMMENTARY_TIMEOUT_MS: number;
   groqModelList: string[];
   AI_GROQ_RPM: number;
   AI_GROQ_TIMEOUT_MS: number;
-  cerebrasModelList?: string[];
-  AI_CEREBRAS_RPM?: number;
-  AI_CEREBRAS_TIMEOUT_MS?: number;
+  openRouterModelList?: string[];
+  AI_OPENROUTER_RPM?: number;
+  AI_OPENROUTER_TIMEOUT_MS?: number;
+  AI_OPENROUTER_DAILY_LIMIT?: number;
+  APP_BASE_URL?: string;
   flashCommentaryModelList?: string[];
   AI_FLASH_COMMENTARY_RPM?: number;
   AI_FLASH_COMMENTARY_TIMEOUT_MS?: number;
   AI_GROQ_COMMENTARY_DAILY_PER_MODEL?: number;
-  AI_CEREBRAS_COMMENTARY_DAILY_PER_MODEL?: number;
   AI_FLASH_LITE_DAILY?: number;
   AI_FLASH_PREVIEW_DAILY?: number;
   AI_MODERATION_MODEL?: string;
   AI_ASK_MODEL?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
-  CEREBRAS_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
 }
 
 export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[] {
@@ -489,18 +521,22 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
     }
   }
 
-  if (env.CEREBRAS_API_KEY) {
-    const cbDailyCap = env.AI_CEREBRAS_COMMENTARY_DAILY_PER_MODEL ?? 1500;
-    for (const model of env.cerebrasModelList ?? []) {
+  if (env.OPENROUTER_API_KEY) {
+    // OpenRouter free accounts share 50 RPD across all :free models -> enforce account-wide shared cap (default 40/day)
+    const orDailyCap = env.AI_OPENROUTER_DAILY_LIMIT ?? 40;
+    const orHourCap = Math.max(2, Math.ceil(orDailyCap / 16));
+    for (const model of env.openRouterModelList ?? []) {
       specs.push({
-        provider: 'cerebras',
+        provider: 'openrouter',
         model,
-        dailyLimit: cbDailyCap,
+        dailyLimit: orDailyCap,
+        sharedProviderDailyCap: orDailyCap,
+        sharedProviderHourlyCap: orHourCap,
         pacingMode: 'utc_day_cumulative',
-        hourlyCap: Math.max(10, Math.ceil(cbDailyCap / 12)),
-        minDailyBuffer: Math.min(15, cbDailyCap),
-        allowedPriorities: 'all',
-        allowRoutineSurplus: true,
+        hourlyCap: orHourCap,
+        minDailyBuffer: Math.min(4, orDailyCap),
+        allowedPriorities: 'high_only',
+        allowRoutineSurplus: false,
       });
     }
   }
@@ -513,7 +549,7 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
       // Reserve Flash pool strictly for High-Impact Key Moments so routine deliveries never steal its RPM/RPD
       const isPreview = model.includes('preview');
       const flashDailyCap = isPreview
-        ? env.AI_FLASH_PREVIEW_DAILY ?? 60
+        ? env.AI_FLASH_PREVIEW_DAILY ?? 16
         : env.AI_FLASH_LITE_DAILY ?? 400;
       specs.push({
         provider: 'gemini-flash',
@@ -583,13 +619,13 @@ export function buildCommentaryProviderEntries(
       }
     : null;
 
-  const cerebrasEntry =
-    env.CEREBRAS_API_KEY && (env.cerebrasModelList?.length ?? 0) > 0
+  const openRouterEntry =
+    env.OPENROUTER_API_KEY && (env.openRouterModelList?.length ?? 0) > 0
       ? {
-          provider: new CerebrasAiProvider(env.CEREBRAS_API_KEY),
-          models: env.cerebrasModelList!,
-          maxRpm: env.AI_CEREBRAS_RPM ?? 24,
-          timeoutMs: env.AI_CEREBRAS_TIMEOUT_MS ?? 8000,
+          provider: new OpenRouterAiProvider(env.OPENROUTER_API_KEY, env.APP_BASE_URL),
+          models: env.openRouterModelList!,
+          maxRpm: env.AI_OPENROUTER_RPM ?? 18,
+          timeoutMs: env.AI_OPENROUTER_TIMEOUT_MS ?? 8000,
           spreadLoadEvenly: true,
         }
       : null;
@@ -624,17 +660,17 @@ export function buildCommentaryProviderEntries(
   if (!groqEntry) {
     log.info('GROQ_API_KEY not set; commentary running without Groq pool');
   }
-  if (!cerebrasEntry) {
-    log.info('CEREBRAS_API_KEY not set; commentary running without Cerebras pool');
+  if (!openRouterEntry) {
+    log.info('OPENROUTER_API_KEY not set; commentary running without OpenRouter pool');
   }
 
-  // Pool order: Gemma 26B -> Flash pool -> Groq pool -> Cerebras pool (or explicit override)
+  // Pool order: Gemma 26B -> Flash pool -> Groq pool -> OpenRouter :free pool (or explicit override)
   const ordered =
     env.AI_COMMENTARY_PROVIDER === 'groq'
-      ? [groqEntry, cerebrasEntry, geminiEntry, normalizedFlashEntry]
-      : env.AI_COMMENTARY_PROVIDER === 'cerebras'
-        ? [cerebrasEntry, geminiEntry, normalizedFlashEntry, groqEntry]
-        : [geminiEntry, normalizedFlashEntry, groqEntry, cerebrasEntry];
+      ? [groqEntry, openRouterEntry, geminiEntry, normalizedFlashEntry]
+      : env.AI_COMMENTARY_PROVIDER === 'openrouter'
+        ? [openRouterEntry, geminiEntry, normalizedFlashEntry, groqEntry]
+        : [geminiEntry, normalizedFlashEntry, groqEntry, openRouterEntry];
 
   return ordered.filter(
     (entry): entry is NonNullable<typeof entry> => entry !== null

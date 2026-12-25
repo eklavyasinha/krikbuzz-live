@@ -18,9 +18,10 @@ import { ChatModerationService } from './services/ai/moderation.js';
 import {
   buildCommentaryProviderEntries,
   buildDefaultQuotaSpecs,
-  CerebrasAiProvider,
   createAiProvider,
+  fetchOpenRouterKeyQuota,
   GroqAiProvider,
+  OpenRouterAiProvider,
 } from './services/ai/provider.js';
 import { QuotaBudgetTracker } from './services/ai/quotaBudget.js';
 import { PredictionService } from './services/predictionService.js';
@@ -90,6 +91,20 @@ export async function startServer(
   const quotaBudget = new QuotaBudgetTracker(buildDefaultQuotaSpecs(env), quotaRepo);
   await quotaBudget.hydrateFromDb();
 
+  if (env.OPENROUTER_API_KEY && env.NODE_ENV !== 'test') {
+    void fetchOpenRouterKeyQuota(env.OPENROUTER_API_KEY).then((keyQuota) => {
+      if (!keyQuota) return;
+      const safeBudget = Math.max(0, Math.floor(keyQuota.limit * 0.8));
+      const configuredCap = Math.min(safeBudget, env.AI_OPENROUTER_DAILY_LIMIT);
+      quotaBudget.setSharedProviderDailyCap('openrouter', configuredCap, keyQuota.used);
+      log.info('Synced OpenRouter free-tier daily quota from /api/v1/auth/key', {
+        accountLimit: keyQuota.limit,
+        accountUsed: keyQuota.used,
+        configuredDailyCap: configuredCap,
+      });
+    });
+  }
+
   const commentaryProviders = buildCommentaryProviderEntries(env);
   const moderationProvider = createAiProvider(env.AI_MODERATION_PROVIDER, env.GEMINI_API_KEY);
   const askProvider = createAiProvider(env.AI_ASK_PROVIDER, env.GEMINI_API_KEY);
@@ -121,13 +136,13 @@ export async function startServer(
       });
     }
   }
-  if (env.AI_ASK_PROVIDER !== 'mock' && env.AI_ASK_PROVIDER !== 'disabled' && env.CEREBRAS_API_KEY) {
-    const cerebrasSummaryProvider = new CerebrasAiProvider(env.CEREBRAS_API_KEY);
-    for (const cbModel of env.cerebrasModelList) {
+  if (env.AI_ASK_PROVIDER !== 'mock' && env.AI_ASK_PROVIDER !== 'disabled' && env.OPENROUTER_API_KEY) {
+    const orSummaryProvider = new OpenRouterAiProvider(env.OPENROUTER_API_KEY, env.APP_BASE_URL);
+    for (const orModel of env.openRouterModelList) {
       summaryTargets.push({
-        provider: cerebrasSummaryProvider,
-        model: cbModel,
-        timeoutMs: env.AI_CEREBRAS_TIMEOUT_MS,
+        provider: orSummaryProvider,
+        model: orModel,
+        timeoutMs: env.AI_OPENROUTER_TIMEOUT_MS,
       });
     }
   }

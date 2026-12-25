@@ -45,18 +45,18 @@ async function main() {
       ? 'mock'
       : process.env.AI_COMMENTARY_PROVIDER === 'groq'
         ? 'groq'
-        : process.env.AI_COMMENTARY_PROVIDER === 'cerebras'
-          ? 'cerebras'
+        : process.env.AI_COMMENTARY_PROVIDER === 'openrouter'
+          ? 'openrouter'
           : 'gemini',
   });
 
-  if (!cfg.useMock && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.CEREBRAS_API_KEY) {
+  if (!cfg.useMock && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) {
     const blocked = {
       status: 'BLOCKED',
-      reason: 'Neither GEMINI_API_KEY, GROQ_API_KEY, nor CEREBRAS_API_KEY is set in .env; cannot run live AI commentary benchmark.',
+      reason: 'Neither GEMINI_API_KEY, GROQ_API_KEY, nor OPENROUTER_API_KEY is set in .env; cannot run live AI commentary benchmark.',
       modelsConfigured: env.commentaryModelList,
       groqModelsConfigured: env.groqModelList,
-      cerebrasModelsConfigured: env.cerebrasModelList,
+      openRouterModelsConfigured: env.openRouterModelList,
       targetBalls: cfg.balls,
       intervalMs: cfg.intervalMs,
     };
@@ -147,7 +147,7 @@ async function main() {
   const resolvedMode =
     cfg.useMock || providerNames.includes('mock')
       ? 'mock-harness'
-      : providerNames.includes('gemini') || providerNames.includes('groq') || providerNames.includes('cerebras')
+      : providerNames.includes('gemini') || providerNames.includes('groq') || providerNames.includes('openrouter')
         ? `live-${providerNames.join('+')}`
         : 'live-gemini';
 
@@ -158,12 +158,12 @@ async function main() {
       gemini: providerNames.includes('gemini'),
       geminiFlash: providerNames.includes('gemini-flash'),
       groq: providerNames.includes('groq'),
-      cerebras: providerNames.includes('cerebras'),
+      openrouter: providerNames.includes('openrouter'),
     },
     providerChain: providers.map((p) => `${p.provider.name}:${p.models.join(',')}`),
     models: env.commentaryModelList,
     groqModels: env.groqModelList,
-    cerebrasModels: env.cerebrasModelList,
+    openRouterModels: env.openRouterModelList,
     configuredMaxRpm: env.AI_COMMENTARY_RPM,
     configuredGroqMaxRpm: env.AI_GROQ_RPM,
     targetBalls: cfg.balls,
