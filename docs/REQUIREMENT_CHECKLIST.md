@@ -1,6 +1,6 @@
 # Krikbuzz Live — Live Requirement Checklist
 
-Status values: `[ ]` deferred/omitted · `[x]` implemented & locally tested · `[LIVE]` verified on live deployed URL (`https://krikbuzz-live-0dki.onrender.com`, commit `2a07c54`).  
+Status values: `[ ]` deferred/omitted · `[x]` implemented & locally tested · `[LIVE]` verified on live deployed URL (`https://krikbuzz-live-0dki.onrender.com`, commit `0b69575`).  
 Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[PREFERENCE]` design/perf direction.
 
 ---
@@ -10,9 +10,9 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 | ID | Tag | Requirement | Implementation Files | Latest Verification / Evidence | Status |
 |---|---|---|---|---|---|
 | G-01 | [BRIEF] | Fresh public GitHub repo created after 2026-12-21 00:00 IST, multi-day commits, zero secrets | `.git`, `.gitignore`, `.env.example`, `github.com/eklavyasinha/krikbuzz-live` | `gh repo view`: `PUBLIC`, `createdAt: 2026-12-24T12:52:34Z`, secret scan clean | [LIVE] |
-| G-02 | [EXTENSION] | Render live deploy + Docker `--no-cache` build + 2h soak + 50-client WS + reconnect replay + recovery | `Dockerfile`, `render.yaml`, `.dockerignore`, `docs/soak-report.json` | Docker `--no-cache` **`53.3s`**, Live `2a07c54`: `gate:live` PASS (`[27865..27867]`), `gate:ws50` PASS (`15–96 ms` spread), **2h Live Soak PASS** (`2,341` balls, `0` gaps/dupes) | [LIVE] |
-| G-03 | [EXTENSION] | OmniRoute parallel AI router, UTC-day budget (`ai_daily_usage`), OpenRouter `:free` + Flash + Groq + Gemma pools | `server/src/services/ai/*`, `server/db/migrations/004_ai_quota_budget.sql` | Gemini+Groq benchmark **`199/200` (`99.5%`)**; Live `2a07c54`: **`68.4%` overall / `81.3%` Key Moments** boot window (`69/200 = 34.5%` / `58/125 = 46.4%` across 200-ball DB window), `0` post-fix contradictions | [LIVE] |
-| G-04 | [BRIEF] | Requirement checklist, engineering decision log & AI usage log synced with live evidence | `docs/REQUIREMENT_CHECKLIST.md`, `docs/DECISION_LOG.md`, `docs/AI_USAGE_LOG.md` | Synced through final commit `2a07c54` | [x] |
+| G-02 | [EXTENSION] | Render live deploy + Docker `--no-cache` build + 2h soak + 50-client WS + reconnect replay + recovery | `Dockerfile`, `render.yaml`, `.dockerignore`, `docs/soak-report.json` | Docker `--no-cache` **`50.4s`**, Live `0b69575`: `gate:live` PASS (`[28269..28271]`), `gate:ws50` PASS (`6–21 ms` spread), **2h Live Soak PASS** (`2,341` balls, `0` gaps/dupes) | [LIVE] |
+| G-03 | [EXTENSION] | OmniRoute parallel AI router, UTC-day budget (`ai_daily_usage`), OpenRouter `:free` + Flash + Groq + Gemma pools | `server/src/services/ai/*`, `server/db/migrations/004_ai_quota_budget.sql` | Gemini+Groq benchmark **`199/200` (`99.5%`)**; Live `0b69575`: **`100%` Key Moments (`7/7`) / `33.3%` overall (`8/24`)** at `1,018 ms` avg race latency, `0` strike slips | [LIVE] |
+| G-04 | [BRIEF] | Requirement checklist, engineering decision log & AI usage log synced with live evidence | `docs/REQUIREMENT_CHECKLIST.md`, `docs/DECISION_LOG.md`, `docs/AI_USAGE_LOG.md` | Synced through audit-fix pass (`47/47` tests) | [x] |
 
 ## Phase 2 — Database, Auth & Roles (M1 — 10 pts)
 
@@ -30,10 +30,10 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 
 | ID | Tag | Requirement | Implementation Files | Latest Verification / Evidence | Status |
 |---|---|---|---|---|---|
-| M2-01 | [BRIEF] | Always-live T20 `demo` match (Mumbai Mariners vs Bengaluru Blazers), >=1 ball every 3s, loops infinitely | `server/src/simulator/teams.ts`, `server/src/simulator/engine.ts` | Live `0dki` (`lastSeq: 27873+`) + `simulatorEngine.test.ts` PASS | [LIVE] |
-| M2-02 | [BRIEF] | Full outcomes (dots, 1–6, wickets, wides/no-balls, strike & non-consecutive bowler rotation, current bowler at 0.0) | `server/src/simulator/engine.ts`, `server/src/services/matchStats.ts` | `predictionAndStats.test.ts` + `simulatorEngine.test.ts` + live `Bowling Attack` verified | [LIVE] |
-| M2-03 | [EXTENSION] | Monotonic `seq` across cycles, innings break pause (9s), cycle rollover without seq reset | `server/src/simulator/runner.ts`, `server/src/repositories/ballRepo.ts` | Live `0dki` (`27873+`) + `restartRecovery.test.ts` PASS | [LIVE] |
-| M2-04 | [EXTENSION] | DB lease lock (`simulator_lock`) + crash/restart state reconstruction from Postgres | `server/src/simulator/runner.ts`, `server/src/repositories/lockRepo.ts` | Verified across Render redeploys + `restartRecovery.test.ts` PASS | [LIVE] |
+| M2-01 | [BRIEF] | Always-live T20 `demo` match (Mumbai Mariners vs Bengaluru Blazers), >=1 ball every 3s, loops infinitely | `server/src/simulator/teams.ts`, `server/src/simulator/engine.ts` | Live `0dki` (`28278+`) + 25-cycle full-innings test (`47/47` tests PASS) | [LIVE] |
+| M2-02 | [BRIEF] | Full outcomes (dots, 1–6, wickets, wides/no-balls, max 4 overs per bowler & exact 20 overs per innings, current bowler at 0.0) | `server/src/simulator/engine.ts`, `server/src/repositories/ballRepo.ts`, `server/src/services/matchStats.ts` | `simulatorEngine.test.ts` (`<= 24` bowler legal balls, `<= 120` inn legal balls + DB guard) & Cycle 117 Inn 1 exact `20.0` (`max 4.0` per bowler) verified live | [LIVE] |
+| M2-03 | [EXTENSION] | Monotonic `seq` across cycles, innings break pause (9s), cycle rollover without seq reset | `server/src/simulator/runner.ts`, `server/src/repositories/ballRepo.ts` | Live `0dki` (`28278+`) + `restartRecovery.test.ts` PASS | [LIVE] |
+| M2-04 | [EXTENSION] | DB lease lock (`simulator_lock`), clean shutdown drain awaiting active tick, crash/restart state reconstruction | `server/src/simulator/runner.ts`, `server/src/repositories/lockRepo.ts` | Verified across Render redeploys + `restartRecovery.test.ts` PASS | [LIVE] |
 | M2-05 | [BRIEF] | `GET /api/matches` returning derived summary | `server/src/routes/matches.ts`, `server/src/repositories/matchRepo.ts` | Live `0dki` + `healthAndBalls.test.ts` PASS | [LIVE] |
 | M2-06 | [BRIEF] | `GET /api/matches/:id/balls?since=<seq>` paginated (cap 500) | `server/src/routes/matches.ts`, `server/src/repositories/ballRepo.ts` | Live `gate:live` + `healthAndBalls.test.ts` PASS | [LIVE] |
 | M2-07 | [BRIEF] | `POST /api/matches/:id/simulate` admin-only (`start`/`pause`/`resume`/`step`) | `server/src/routes/simulate.ts` | Live `401`/`403`/`200` RBAC verified + `authAndSimulate.test.ts` PASS | [LIVE] |
@@ -76,10 +76,10 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 
 | ID | Tag | Requirement | Implementation Files | Latest Verification / Evidence | Status |
 |---|---|---|---|---|---|
-| M7-01 | [BRIEF] | Light Editorial Broadcast UI (`#F6F4EF` ivory base + `#101828` Hero + `MAR` `#0E9594` / `BLZ` `#D9930D` + coral `#FF5C39`), `Win Probability (Est.)`, `Bowling Attack` always populated | `web/src/components/Scoreboard.tsx`, `web/src/app/globals.css`, `web/src/app/page.tsx` | Live `2a07c54` `1440×900` & `390×844` PASS | [LIVE] |
-| M7-02 | [BRIEF] | Full Scorecard (`run out` clean format) + Momentum strip + Manhattan + Worm SVGs | `web/src/components/Scorecard.tsx`, `web/src/components/MatchCharts.tsx`, `server/src/services/matchStats.ts` | Live `2a07c54` `390×844` (all 6 batter columns fit) & `1440×900` PASS | [LIVE] |
-| M7-03 | [PREFERENCE] | Self-hosted `.woff2` fonts (`Barlow Condensed`, `Inter`, `JetBrains Mono`), `prefers-reduced-motion`, flush `54px` mobile mini-scorebar & non-clipping `Recent 12 Balls` | `web/src/app/fonts/*`, `web/src/app/layout.tsx`, `web/src/app/globals.css` | Live `2a07c54` Mobile E2E (`0px` gap below topbar, `77.8–85.0px` ball strip clearance) + Docker `53.3s` PASS | [LIVE] |
-| P-01 / S-01 | [EXTENSION] | Query count (`<= 2` per read), `EXPLAIN` index scans, `npm audit`, git secret scan, pristine DB cleanup | `tests/integration/performanceAndSecurity.test.ts` | `45/45` Vitest + `npm audit` `0` vulns + zero-secret git audit + clean Supabase DB | [x] |
+| M7-01 | [BRIEF] | Light Editorial Broadcast UI (`#F6F4EF` + `#101828` Hero), venue/toss/date demo metadata, SVG `MAR`/`BLZ` club crests, subdued `Sign Up`, `seq`-synced Hero/Sticky Bar/Timeline, isolated tabs | `web/src/components/Scoreboard.tsx`, `web/src/hooks/useMatchSocket.ts`, `web/src/app/page.tsx`, `web/src/app/globals.css` | Live `0b69575` `1440×900` & `390×844` PASS (zero 1-ball lag, zero tab bleed) | [LIVE] |
+| M7-02 | [BRIEF] | Full Scorecard (`run out` clean format) + Momentum strip (`I1·18`..`I2·7`) + Manhattan + Worm SVGs strictly under `Scorecard & Charts` | `web/src/components/Scorecard.tsx`, `web/src/components/MatchCharts.tsx`, `server/src/services/matchStats.ts` | Live `0b69575` `390×844` & `1440×900` PASS | [LIVE] |
+| M7-03 | [PREFERENCE] | Self-hosted `.woff2` fonts, `prefers-reduced-motion`, flush `54px` mobile mini-scorebar, non-clipping 12 chips, 14-row compact feed & Ask telemetry cards | `web/src/app/fonts/*`, `web/src/components/BallFeed.tsx`, `web/src/components/AskPanel.tsx`, `web/src/app/globals.css` | Live `0b69575` Mobile (`0px` sticky gap, all 6 Scorecard cols visible) + Desktop (`0` dead void) + Docker `50.4s` PASS | [LIVE] |
+| P-01 / S-01 | [EXTENSION] | Query count (`<= 2` per read), `EXPLAIN` index scans, `npm audit`, git secret scan, pristine DB cleanup | `tests/integration/performanceAndSecurity.test.ts` | `47/47` Vitest + `npm audit` `0` vulns + zero-secret git audit + clean Supabase DB | [x] |
 | CR-01 / D-01 | [BRIEF] | CodeRabbit PR #1 & #3 resolved; docs/screenshots synced with live `2a07c54` metrics | `README.md`, `ARCHITECTURE.md`, `TEST_RESULTS.md`, `docs/*` | PR #1 (19) & PR #3 (9) resolved; live docs & screenshots embedded | [x] |
 
 ## Phase 12 — Good-to-Have & Bonus Features

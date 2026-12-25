@@ -135,12 +135,14 @@ export class BallRepository {
       const { rows: limitRows } = await tx.query<{
         inn_legal_balls: number;
         bowler_legal_balls: number;
+        dup_legal_count: number;
       }>(
         `SELECT COUNT(*) FILTER (WHERE legal_ball)::int AS inn_legal_balls,
-                COUNT(*) FILTER (WHERE legal_ball AND bowler = $4)::int AS bowler_legal_balls
+                COUNT(*) FILTER (WHERE legal_ball AND bowler = $4)::int AS bowler_legal_balls,
+                COUNT(*) FILTER (WHERE legal_ball AND score_legal_balls = $5)::int AS dup_legal_count
          FROM balls
          WHERE match_id = $1 AND cycle = $2 AND innings = $3`,
-        [input.matchId, input.cycle, input.innings, input.bowler]
+        [input.matchId, input.cycle, input.innings, input.bowler, input.scoreLegalBalls]
       );
       const limits = limitRows[0];
       if (limits && limits.inn_legal_balls >= 120) {
@@ -148,6 +150,9 @@ export class BallRepository {
       }
       if (input.legalBall && limits && limits.bowler_legal_balls >= 24) {
         throw new Error(`BOWLER_OVER_LIMIT_REACHED: ${input.bowler} already bowled 4.0 overs (24 legal balls)`);
+      }
+      if (input.legalBall && limits && limits.dup_legal_count > 0) {
+        throw new Error(`DUPLICATE_LEGAL_BALL_STATE: legal ball ${input.scoreLegalBalls} already recorded`);
       }
 
       const nextSeq = currentMatch.last_seq + 1;

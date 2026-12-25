@@ -371,6 +371,7 @@ export class MatchSimulatorRunner {
         msg.includes('STALE_SIMULATOR_STATE') ||
         msg.includes('INNINGS_OVER_LIMIT_REACHED') ||
         msg.includes('BOWLER_OVER_LIMIT_REACHED') ||
+        msg.includes('DUPLICATE_LEGAL_BALL_STATE') ||
         msg.includes('NO_ELIGIBLE_BOWLER_UNDER_4_OVERS')
       ) {
         log.warn('Simulator state diverged; forcing DB re-sync before next tick', {
