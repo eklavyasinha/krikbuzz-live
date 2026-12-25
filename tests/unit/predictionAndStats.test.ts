@@ -13,6 +13,11 @@ import {
   createInitialInningsState,
   generateNextDelivery,
 } from '../../server/src/simulator/engine.js';
+import {
+  applyBallToScorecard,
+  applySystemEventToScorecard,
+  deriveMatchAfterBall,
+} from '../../web/src/lib/liveScorecard.js';
 
 function makeSampleMatch(): MatchSummary {
   return {
@@ -434,5 +439,107 @@ describe('Predictions, Moderation & Ask Grounding Unit Tests', () => {
       baseBalls
     );
     expect(allOutInn1Break.winProbability.teamA).toBeLessThan(25);
+  });
+
+  it('synchronizes client secondary panels atomically per ball and clears previous innings bowler on innings switch', () => {
+    const startMatch = makeSampleMatch();
+    let card = computeMatchScorecardFacts(startMatch, []);
+    let m = startMatch;
+
+    const inn1State = createInitialInningsState('demo', 1, 1, null);
+    const inn1Balls: BallEvent[] = [];
+    let seq = 0;
+    while (!inn1State.isComplete) {
+      const d = generateNextDelivery(inn1State);
+      seq += 1;
+      const b: BallEvent = {
+        type: 'ball',
+        seq,
+        matchId: 'demo',
+        cycle: d.cycle,
+        innings: d.innings,
+        over: d.over,
+        ballInOver: d.ballInOver,
+        legalBall: d.legalBall,
+        batter: d.batter,
+        nonStriker: d.nonStriker,
+        bowler: d.bowler,
+        battingTeam: d.battingTeam,
+        runsOffBat: d.runsOffBat,
+        extras: { type: d.extrasType, runs: d.extrasRuns },
+        totalRuns: d.totalRuns,
+        wicket: { isWicket: d.isWicket, type: d.wicketType, playerOut: d.playerOut },
+        scoreAfter: buildScoreSnapshot(d.scoreRuns, d.scoreWickets, d.scoreLegalBalls),
+        commentary: null,
+        commentarySource: null,
+        createdAt: new Date().toISOString(),
+      };
+      inn1Balls.push(b);
+      m = deriveMatchAfterBall(m, b);
+      card = applyBallToScorecard(card as any, b, m) as any;
+
+      // Hero, overTotals, and innings[0].score must be at the exact same legalBalls/runs immediately
+      expect(card.currentScore).toEqual(b.scoreAfter);
+      expect(card.innings[0]?.score).toEqual(b.scoreAfter);
+      const totalOverRuns = card.innings[0]?.overTotals.reduce((acc, o) => acc + o.runs, 0) ?? 0;
+      expect(totalOverRuns).toBe(b.scoreAfter.runs);
+    }
+
+    // At innings break: previous innings bowler MUST clear (no stale bowler)
+    const breakMatch: MatchSummary = {
+      ...m,
+      status: 'innings_break',
+      currentInnings: 1,
+      target: m.score.runs + 1,
+    };
+    const breakCard = applySystemEventToScorecard(card as any, 'innings_end', breakMatch)!;
+    expect(breakCard.currentBowler).toBeNull();
+    expect(breakCard.currentBatters).toBeNull();
+
+    // At Innings 2 snapshot -> switching immediately to Innings 2 bowler & zero lastWicket
+    const inn2StartMatch: MatchSummary = {
+      ...breakMatch,
+      status: 'live',
+      currentInnings: 2,
+      score: buildScoreSnapshot(0, 0, 0),
+    };
+    const inn2StartCard = applySystemEventToScorecard(breakCard, 'snapshot', inn2StartMatch)!;
+    expect(inn2StartCard.currentBowler).not.toBe(card.currentBowler);
+    expect(inn2StartCard.lastWicket).toBeNull();
+
+    // Innings 2 Ball 1 updates Innings 2 header, overTotals, and bowler atomically
+    const inn2State = createInitialInningsState('demo', 1, 2, breakMatch.target);
+    const d2 = generateNextDelivery(inn2State);
+    seq += 1;
+    const b2: BallEvent = {
+      type: 'ball',
+      seq,
+      matchId: 'demo',
+      cycle: 1,
+      innings: 2,
+      over: d2.over,
+      ballInOver: d2.ballInOver,
+      legalBall: d2.legalBall,
+      batter: d2.batter,
+      nonStriker: d2.nonStriker,
+      bowler: d2.bowler,
+      battingTeam: d2.battingTeam,
+      runsOffBat: d2.runsOffBat,
+      extras: { type: d2.extrasType, runs: d2.extrasRuns },
+      totalRuns: d2.totalRuns,
+      wicket: { isWicket: d2.isWicket, type: d2.wicketType, playerOut: d2.playerOut },
+      scoreAfter: buildScoreSnapshot(d2.scoreRuns, d2.scoreWickets, d2.scoreLegalBalls),
+      commentary: null,
+      commentarySource: null,
+      createdAt: new Date().toISOString(),
+    };
+    const m2 = deriveMatchAfterBall(inn2StartMatch, b2);
+    const c2 = applyBallToScorecard(inn2StartCard, b2, m2);
+    expect(c2.currentInnings).toBe(2);
+    expect(c2.innings).toHaveLength(2);
+    expect(c2.innings[1]?.score).toEqual(b2.scoreAfter);
+    expect(c2.innings[1]?.overTotals[0]?.runs).toBe(b2.totalRuns);
+    expect(c2.currentBowler).toBe(b2.bowler);
+    expect(c2.requiredRuns).toBe(Math.max(0, (breakMatch.target ?? 0) - b2.scoreAfter.runs));
   });
 });

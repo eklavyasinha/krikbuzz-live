@@ -1,6 +1,6 @@
 'use client';
 
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import type { InningsScorecard } from '../lib/types';
 
 function cumulativeProgression(
@@ -30,6 +30,14 @@ export const MatchCharts = memo(function MatchCharts({
   const [selectedInnings, setSelectedInnings] = useState<1 | 2>(
     innings.length > 1 ? 2 : 1
   );
+  const prevInningsCountRef = useRef<number>(innings.length);
+
+  useEffect(() => {
+    if (innings.length !== prevInningsCountRef.current) {
+      prevInningsCountRef.current = innings.length;
+      setSelectedInnings(innings.length > 1 ? 2 : 1);
+    }
+  }, [innings.length]);
 
   if (innings.length === 0 || innings.every((i) => i.overTotals.length === 0)) {
     return (

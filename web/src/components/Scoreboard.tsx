@@ -73,9 +73,10 @@ export const Scoreboard = memo(function Scoreboard({
     return () => clearTimeout(timer);
   }, [latestBall?.seq, latestBall?.wicket.isWicket]);
 
-  const activeInnings = scorecard?.innings.find((i) => i.innings === match.currentInnings);
-  const inn1Summary = scorecard?.innings.find((i) => i.innings === 1);
-  const inn2Summary = scorecard?.innings.find((i) => i.innings === 2);
+  const activeScorecard = scorecard?.cycle === match.cycle ? scorecard : null;
+  const activeInnings = activeScorecard?.innings.find((i) => i.innings === match.currentInnings);
+  const inn1Summary = activeScorecard?.innings.find((i) => i.innings === 1);
+  const inn2Summary = activeScorecard?.innings.find((i) => i.innings === 2);
 
   const teamRoleLabel = (teamName: string, isCurrentlyBatting: boolean): string => {
     if (isCurrentlyBatting && match.status === 'live') {
@@ -102,24 +103,28 @@ export const Scoreboard = memo(function Scoreboard({
   const batBadgeVariant = teamABatting ? 'mar' : 'blz';
   const bowlBadgeVariant = teamABatting ? 'blz' : 'mar';
 
-  const strikerName = scorecard?.currentBatters?.[0];
-  const nonStrikerName = scorecard?.currentBatters?.[1];
+  const strikerName = activeScorecard?.currentBatters?.[0];
+  const nonStrikerName = activeScorecard?.currentBatters?.[1];
   const strikerStat = activeInnings?.batters.find((b) => b.name === strikerName);
   const nonStrikerStat = activeInnings?.batters.find((b) => b.name === nonStrikerName);
   const displayTopBatters =
     !strikerName && activeInnings
       ? [...activeInnings.batters].sort((a, b) => b.runs - a.runs).slice(0, 2)
       : [];
-  const displayTopBowler = activeInnings
-    ? [...activeInnings.bowlers].sort((a, b) => b.wickets - a.wickets || a.economy - b.economy)[0] ?? null
-    : null;
-  const currentInningsBall = balls.find((b) => b.innings === match.currentInnings);
+  const currentInningsBall = balls.find(
+    (b) => b.cycle === match.cycle && b.innings === match.currentInnings
+  );
   const activeBowlerName =
-    scorecard?.currentBowler ?? currentInningsBall?.bowler ?? displayTopBowler?.name ?? null;
+    match.status === 'innings_break'
+      ? null
+      : (activeScorecard?.currentBowler ?? currentInningsBall?.bowler ?? null);
   const activeBowlerStat = activeBowlerName
     ? (activeInnings?.bowlers.find((b) => b.name === activeBowlerName) ?? null)
     : null;
-  const recentStrip = [...balls].slice(0, 12).reverse();
+  const recentStrip = [...balls]
+    .filter((b) => b.cycle === match.cycle)
+    .slice(0, 12)
+    .reverse();
 
   const statusText =
     match.status === 'innings_break'

@@ -1,5 +1,5 @@
 import { createLogger } from '../../utils/logger.js';
-import type { BallImpactPriority, QuotaBudgetTracker } from './quotaBudget.js';
+import type { BallImpactPriority, QuotaAttemptRole, QuotaBudgetTracker } from './quotaBudget.js';
 
 const log = createLogger('ai:router');
 
@@ -45,7 +45,7 @@ interface InternalModelHealth {
   recentOutcomes: number[]; // sliding window of 1 (success) / 0 (failure)
 }
 
-const DEFAULT_CIRCUIT_BACKOFFS_MS = [15_000, 45_000, 120_000, 300_000, 900_000];
+const DEFAULT_CIRCUIT_BACKOFFS_MS = [10_000, 20_000, 40_000, 60_000, 90_000];
 const DEFAULT_TRANSIENT_STEPS_MS = [0, 3_000, 10_000];
 const HEALTH_WINDOW_SIZE = 20;
 
@@ -157,6 +157,24 @@ export class OmniRouter {
       routineTightOnly: boolean;
     }> = [];
 
+    let hasHealthyUnpacedPrimary = false;
+    if (this.budgetTracker) {
+      for (const cand of this.orderedCandidates) {
+        const k = this.key(cand.providerName, cand.model);
+        if (opts?.excludeKeys?.has(k)) continue;
+        const health = this.modelsByKey.get(k);
+        if (!health) continue;
+        if (this.getState(health, now) !== 'healthy') continue;
+        if (
+          this.budgetTracker.isUnpacedModel(cand.providerName, cand.model) &&
+          this.budgetTracker.canAttempt(cand.providerName, cand.model, priority, now, 'primary')
+        ) {
+          hasHealthyUnpacedPrimary = true;
+          break;
+        }
+      }
+    }
+
     for (let i = 0; i < this.orderedCandidates.length; i++) {
       const cand = this.orderedCandidates[(this.roundRobinCursor + i) % this.orderedCandidates.length]!;
       const k = this.key(cand.providerName, cand.model);
@@ -176,11 +194,18 @@ export class OmniRouter {
       let isBudgetEligible = true;
       let routineTightOnly = false;
       if (this.budgetTracker) {
+        const isUnpaced = this.budgetTracker.isUnpacedModel(cand.providerName, cand.model);
+        const role: QuotaAttemptRole = isUnpaced
+          ? 'primary'
+          : hasHealthyUnpacedPrimary
+            ? 'corace'
+            : 'failover';
         isBudgetEligible = this.budgetTracker.canAttempt(
           cand.providerName,
           cand.model,
           priority,
-          now
+          now,
+          role
         );
         if (!isBudgetEligible) continue;
         if (priority === 'normal') {
@@ -342,8 +367,13 @@ export class OmniRouter {
       return 'rate_limit';
     }
 
+    if (/failed factual validation/i.test(message)) {
+      // Output phrasing variance on one delivery does not indicate an upstream API outage
+      return 'other';
+    }
+
     const isTransient =
-      /502|503|504|unavailable|deadline_exceeded|timeout|abort|empty response|failed factual validation/i.test(
+      /502|503|504|unavailable|deadline_exceeded|timeout|abort|empty response/i.test(
         message
       );
 

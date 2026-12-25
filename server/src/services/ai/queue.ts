@@ -269,7 +269,7 @@ export class QuotaAwareAiQueue {
     const runOne = async (idx: number) => {
       const cand = candidates[idx]!;
       const controller = controllers[idx]!;
-      const maxSlotWaitMs = task.priority === 'high' ? 3_500 : 2_000;
+      const maxSlotWaitMs = task.priority === 'high' ? 4_500 : 2_000;
       const slot = this.tryReserveSlotWithin(cand.providerName, maxSlotWaitMs);
       if (!slot.reserved) {
         if (cand.isHalfOpenProbe) {

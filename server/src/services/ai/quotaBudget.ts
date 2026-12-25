@@ -5,6 +5,7 @@ import { createLogger } from '../../utils/logger.js';
 const log = createLogger('ai:budget');
 
 export type BallImpactPriority = 'high' | 'normal';
+export type QuotaAttemptRole = 'primary' | 'corace' | 'failover';
 
 export interface ModelQuotaSpec {
   provider: string;
@@ -274,11 +275,17 @@ export class QuotaBudgetTracker {
     }
   }
 
+  isUnpacedModel(provider: string, model: string): boolean {
+    const spec = this.specsByKey.get(this.key(provider, model));
+    return spec ? spec.pacingMode !== 'utc_day_cumulative' : true;
+  }
+
   canAttempt(
     provider: string,
     model: string,
     priority: BallImpactPriority = 'normal',
-    nowMs = Date.now()
+    nowMs = Date.now(),
+    role: QuotaAttemptRole = 'primary'
   ): boolean {
     const spec = this.specsByKey.get(this.key(provider, model));
     if (!spec) return true;
@@ -291,20 +298,18 @@ export class QuotaBudgetTracker {
     }
     if (c.attempts >= spec.dailyLimit) return false;
 
-    if (spec.sharedProviderDailyCap !== undefined) {
-      const agg = this.getProviderAggregateUsage(provider, nowMs);
-      if (agg.anyDailyExhausted || agg.attempts >= spec.sharedProviderDailyCap) return false;
-      const sharedHourCap =
-        spec.sharedProviderHourlyCap ?? Math.max(2, Math.ceil(spec.sharedProviderDailyCap / 16));
-      if (agg.attemptsThisHour >= sharedHourCap) return false;
+    const agg =
+      spec.sharedProviderDailyCap !== undefined
+        ? this.getProviderAggregateUsage(provider, nowMs)
+        : null;
+
+    if (agg && (agg.anyDailyExhausted || agg.attempts >= spec.sharedProviderDailyCap!)) {
+      return false;
     }
 
     if (spec.pacingMode === 'utc_day_cumulative') {
       const capForPace = spec.sharedProviderDailyCap ?? spec.dailyLimit;
-      const attemptsForPace =
-        spec.sharedProviderDailyCap !== undefined
-          ? this.getProviderAggregateUsage(provider, nowMs).attempts
-          : c.attempts;
+      const attemptsForPace = agg ? agg.attempts : c.attempts;
       const d = new Date(nowMs);
       const minutesElapsed = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
       const fractionOfDay = Math.min(1, minutesElapsed / 1440);
@@ -315,16 +320,58 @@ export class QuotaBudgetTracker {
       );
       if (attemptsForPace >= cumulativeAllowed) return false;
 
-      const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(capForPace / 10));
-      if (c.attemptsThisHour >= hourlyCap) return false;
+      const baseHourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(capForPace / 10));
+      const baseSharedHourlyCap =
+        spec.sharedProviderDailyCap !== undefined
+          ? (spec.sharedProviderHourlyCap ?? Math.max(2, Math.ceil(spec.sharedProviderDailyCap / 16)))
+          : null;
+
+      if (role === 'corace') {
+        // Co-racing alongside a healthy unpaced primary spreads evenly across six 10-minute slices
+        // so early-hour racing cannot exhaust scarce pools before primary outages happen.
+        const slice10Min = Math.floor(d.getUTCMinutes() / 10) + 1;
+        const modelSliceCap = Math.max(1, Math.ceil((baseHourlyCap * slice10Min) / 6));
+        if (c.attemptsThisHour >= modelSliceCap) return false;
+        if (agg && baseSharedHourlyCap !== null) {
+          const sharedSliceCap = Math.max(1, Math.ceil((baseSharedHourlyCap * slice10Min) / 6));
+          if (agg.attemptsThisHour >= sharedSliceCap) return false;
+        }
+      } else if (role === 'failover') {
+        // Primary unavailable/failed: unlock accrued UTC headroom (attempts < cumulativeAllowed)
+        // with a burst ceiling scaled to remaining daily capacity over remaining hours.
+        const remainingHoursCeil = Math.max(1, Math.ceil((1440 - minutesElapsed) / 60));
+        const remainingDailyPool = Math.max(0, capForPace - attemptsForPace);
+        const evenRemainingPace = Math.ceil(remainingDailyPool / remainingHoursCeil);
+        const failoverHourlyCap = Math.min(
+          capForPace,
+          Math.max(baseHourlyCap * 3, evenRemainingPace * 3)
+        );
+        if (c.attemptsThisHour >= failoverHourlyCap) return false;
+        if (agg && baseSharedHourlyCap !== null) {
+          const sharedBurstCap = Math.min(
+            capForPace,
+            Math.max(baseSharedHourlyCap * 2, evenRemainingPace * 3)
+          );
+          if (agg.attemptsThisHour >= sharedBurstCap) return false;
+        }
+      } else {
+        if (c.attemptsThisHour >= baseHourlyCap) return false;
+        if (agg && baseSharedHourlyCap !== null && agg.attemptsThisHour >= baseSharedHourlyCap) {
+          return false;
+        }
+      }
 
       // Reserve high-value hours for Key Moments when allowRoutineSurplus is true
       if (priority === 'normal' && spec.allowRoutineSurplus) {
-        const routineHourlyLimit = Math.max(1, Math.floor(hourlyCap * 0.5));
+        const routineHourlyLimit = Math.max(1, Math.floor(baseHourlyCap * 0.5));
         if (c.attemptsThisHour >= routineHourlyLimit || attemptsForPace >= Math.floor(capForPace * 0.75)) {
           return false;
         }
       }
+    } else if (agg) {
+      const sharedHourCap =
+        spec.sharedProviderHourlyCap ?? Math.max(2, Math.ceil(spec.sharedProviderDailyCap! / 16));
+      if (agg.attemptsThisHour >= sharedHourCap) return false;
     }
 
     return true;

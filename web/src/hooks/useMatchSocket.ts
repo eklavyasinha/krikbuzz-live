@@ -1,7 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getWsBaseUrl } from '../lib/api';
+import {
+  applyBallToScorecard,
+  applySystemEventToScorecard,
+  deriveMatchAfterBall,
+} from '../lib/liveScorecard';
 import type {
   BallEvent,
   ChatMessageRecord,
@@ -107,8 +112,10 @@ export function useMatchSocket(
   const [error, setError] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [reconnectInSeconds, setReconnectInSeconds] = useState<number | null>(null);
-  const [match, setMatch] = useState<MatchSummary | null>(null);
-  const [scorecard, setScorecard] = useState<MatchScorecardFacts | null>(null);
+  const [{ match, scorecard }, setMatchSnapshot] = useState<{
+    match: MatchSummary | null;
+    scorecard: MatchScorecardFacts | null;
+  }>({ match: null, scorecard: null });
   const [openWindow, setOpenWindow] = useState<OpenPredictionWindow | null>(null);
   const [balls, setBalls] = useState<BallEvent[]>([]);
   const [inningsSummaries, setInningsSummaries] = useState<InningsSummaryRecord[]>([]);
@@ -131,28 +138,43 @@ export function useMatchSocket(
   const refreshScorecard = useCallback(async () => {
     try {
       const data = await api.getScorecard(matchId);
-      // Never overwrite newer WS ball state with an older HTTP scorecard response
-      if (data.match.lastSeq < lastSeqRef.current) {
-        setOpenWindow(data.openWindow);
-        if (Array.isArray(data.inningsSummaries)) {
-          setInningsSummaries(data.inningsSummaries);
-        }
-        return;
-      }
-      lastSeqRef.current = Math.max(lastSeqRef.current, data.match.lastSeq);
-      setMatch(data.match);
-      setScorecard(data.scorecard);
       setOpenWindow(data.openWindow);
       const nextSummaries = Array.isArray(data.inningsSummaries) ? data.inningsSummaries : [];
       if (Array.isArray(data.inningsSummaries)) {
         setInningsSummaries(data.inningsSummaries);
       }
+
+      let resolvedMatch = data.match;
+      let resolvedScorecard: MatchScorecardFacts | null = data.scorecard;
+
+      setMatchSnapshot((prev) => {
+        // Never rewind newer WS ball state with an older HTTP scorecard response
+        if (prev.match && data.match.lastSeq < prev.match.lastSeq) {
+          resolvedMatch = prev.match;
+          resolvedScorecard = prev.scorecard;
+          return prev;
+        }
+        let nextMatch = data.match;
+        let nextScorecard = data.scorecard;
+        const newerBalls = [...latestBallsRef.current]
+          .filter((b) => b.cycle === nextMatch.cycle && b.seq > nextMatch.lastSeq)
+          .sort((a, b) => a.seq - b.seq);
+        for (const nb of newerBalls) {
+          nextMatch = deriveMatchAfterBall(nextMatch, nb);
+          nextScorecard = applyBallToScorecard(nextScorecard, nb, nextMatch);
+        }
+        resolvedMatch = nextMatch;
+        resolvedScorecard = nextScorecard;
+        return { match: nextMatch, scorecard: nextScorecard };
+      });
+
+      lastSeqRef.current = Math.max(lastSeqRef.current, resolvedMatch.lastSeq);
       setIsOfflineSnapshot(false);
       setOfflineSavedAt(null);
       saveOfflineSnapshot(matchId, {
         savedAt: new Date().toISOString(),
-        match: data.match,
-        scorecard: data.scorecard,
+        match: resolvedMatch,
+        scorecard: resolvedScorecard,
         openWindow: data.openWindow,
         inningsSummaries: nextSummaries,
         balls: latestBallsRef.current.slice(0, 30),
@@ -181,18 +203,12 @@ export function useMatchSocket(
         return sameCycle.sort((a, b) => b.seq - a.seq).slice(0, 150);
       });
 
-      setMatch((prev) =>
-        prev
-          ? {
-              ...prev,
-              cycle: incoming.cycle,
-              currentInnings: incoming.innings,
-              score: incoming.scoreAfter,
-              lastSeq: incoming.seq,
-              updatedAt: incoming.createdAt,
-            }
-          : prev
-      );
+      setMatchSnapshot((prev) => {
+        if (!prev.match) return prev;
+        const nextMatch = deriveMatchAfterBall(prev.match, incoming);
+        const nextScorecard = applyBallToScorecard(prev.scorecard, incoming, nextMatch);
+        return { match: nextMatch, scorecard: nextScorecard };
+      });
 
       if (announcementsRef.current) {
         const msg = buildMilestoneAnnouncement(incoming);
@@ -337,25 +353,31 @@ export function useMatchSocket(
           ) {
             if (typeof payload.lastSeq === 'number' && payload.lastSeq >= lastSeqRef.current) {
               lastSeqRef.current = payload.lastSeq;
-              setMatch((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      status: (payload.status as MatchSummary['status']) ?? prev.status,
-                      cycle: typeof payload.cycle === 'number' ? payload.cycle : prev.cycle,
-                      currentInnings:
-                        payload.currentInnings === 1 || payload.currentInnings === 2
-                          ? payload.currentInnings
-                          : prev.currentInnings,
-                      target:
-                        payload.target === null || typeof payload.target === 'number'
-                          ? (payload.target as number | null)
-                          : prev.target,
-                      score: (payload.score as MatchSummary['score']) ?? prev.score,
-                      lastSeq: payload.lastSeq as number,
-                    }
-                  : prev
-              );
+              const incomingSeq = payload.lastSeq as number;
+              setMatchSnapshot((prev) => {
+                if (!prev.match || incomingSeq < prev.match.lastSeq) return prev;
+                const nextMatch: MatchSummary = {
+                  ...prev.match,
+                  status: (payload.status as MatchSummary['status']) ?? prev.match.status,
+                  cycle: typeof payload.cycle === 'number' ? payload.cycle : prev.match.cycle,
+                  currentInnings:
+                    payload.currentInnings === 1 || payload.currentInnings === 2
+                      ? payload.currentInnings
+                      : prev.match.currentInnings,
+                  target:
+                    payload.target === null || typeof payload.target === 'number'
+                      ? (payload.target as number | null)
+                      : prev.match.target,
+                  score: (payload.score as MatchSummary['score']) ?? prev.match.score,
+                  lastSeq: incomingSeq,
+                };
+                const nextScorecard = applySystemEventToScorecard(
+                  prev.scorecard,
+                  String(event),
+                  nextMatch
+                );
+                return { match: nextMatch, scorecard: nextScorecard };
+              });
             }
             if (announcementsRef.current && typeof payload.message === 'string') {
               setLiveAnnouncement(payload.message);
@@ -406,35 +428,45 @@ export function useMatchSocket(
         ]);
         if (cancelled) return;
 
-        setMatch(scData.match);
-        setScorecard(scData.scorecard);
-        setOpenWindow(scData.openWindow);
-        setInningsSummaries(scData.inningsSummaries ?? []);
-        setLeaderboard(lbData.leaderboard);
-        setChatMessages(chatData.messages);
-
         const initialSince = Math.max(0, scData.match.lastSeq - 60);
         const ballsRes = await api.getBalls(matchId, initialSince);
         if (cancelled) return;
 
-        const orderedDesc = [...ballsRes.balls].sort((a, b) => b.seq - a.seq);
-        const currentCycleBalls = orderedDesc.filter((b) => b.cycle === scData.match.cycle);
+        const orderedAsc = [...ballsRes.balls].sort((a, b) => a.seq - b.seq);
+        const currentCycleAsc = orderedAsc.filter((b) => b.cycle === scData.match.cycle);
+        let initMatch = scData.match;
+        let initScorecard = scData.scorecard;
+        for (const nb of currentCycleAsc) {
+          if (nb.seq > initMatch.lastSeq) {
+            initMatch = deriveMatchAfterBall(initMatch, nb);
+            initScorecard = applyBallToScorecard(initScorecard, nb, initMatch);
+          }
+        }
+
+        const orderedDesc = [...orderedAsc].reverse();
+        const currentCycleBalls = orderedDesc.filter((b) => b.cycle === initMatch.cycle);
         const resolvedBalls =
           currentCycleBalls.length > 0 ? currentCycleBalls : orderedDesc.slice(0, 60);
+
+        setMatchSnapshot({ match: initMatch, scorecard: initScorecard });
+        setOpenWindow(scData.openWindow);
+        setInningsSummaries(scData.inningsSummaries ?? []);
+        setLeaderboard(lbData.leaderboard);
+        setChatMessages(chatData.messages);
         setBalls(resolvedBalls);
 
         setIsOfflineSnapshot(false);
         setOfflineSavedAt(null);
         saveOfflineSnapshot(matchId, {
           savedAt: new Date().toISOString(),
-          match: scData.match,
-          scorecard: scData.scorecard,
+          match: initMatch,
+          scorecard: initScorecard,
           openWindow: scData.openWindow,
           inningsSummaries: scData.inningsSummaries ?? [],
           balls: resolvedBalls.slice(0, 30),
         });
 
-        const maxLoaded = orderedDesc[0]?.seq ?? scData.match.lastSeq;
+        const maxLoaded = orderedDesc[0]?.seq ?? initMatch.lastSeq;
         lastSeqRef.current = Math.max(lastSeqRef.current, maxLoaded);
         setLoading(false);
 
@@ -443,8 +475,7 @@ export function useMatchSocket(
         if (cancelled) return;
         const cached = readOfflineSnapshot(matchId);
         if (cached) {
-          setMatch(cached.match);
-          setScorecard(cached.scorecard);
+          setMatchSnapshot({ match: cached.match, scorecard: cached.scorecard });
           setOpenWindow(cached.openWindow);
           setInningsSummaries(cached.inningsSummaries);
           setBalls(cached.balls);
@@ -492,50 +523,6 @@ export function useMatchSocket(
     setReloadNonce((n) => n + 1);
   }, []);
 
-  // Derive one authoritative seq-synced snapshot across Hero, Sticky Bar, Lower-Third, and Timeline
-  const unifiedMatch = useMemo<MatchSummary | null>(() => {
-    if (!match) return null;
-    const head = balls[0];
-    if (head && head.cycle === match.cycle && head.seq > match.lastSeq) {
-      return {
-        ...match,
-        currentInnings: head.innings,
-        score: head.scoreAfter,
-        lastSeq: head.seq,
-        updatedAt: head.createdAt,
-      };
-    }
-    return match;
-  }, [match, balls]);
-
-  const unifiedScorecard = useMemo<MatchScorecardFacts | null>(() => {
-    if (!scorecard) return null;
-    if (!unifiedMatch) return scorecard;
-    if (unifiedMatch.status === 'innings_break' && unifiedMatch.target !== null) {
-      return {
-        ...scorecard,
-        ballsRemaining: 120,
-        requiredRuns: unifiedMatch.target,
-        requiredRunRate: Number((unifiedMatch.target / 20).toFixed(2)),
-      };
-    }
-    const ballsRemaining = Math.max(0, 120 - unifiedMatch.score.legalBalls);
-    const requiredRuns =
-      unifiedMatch.currentInnings === 2 && unifiedMatch.target !== null
-        ? Math.max(0, unifiedMatch.target - unifiedMatch.score.runs)
-        : null;
-    const requiredRunRate =
-      requiredRuns !== null && ballsRemaining > 0
-        ? Number(((requiredRuns / ballsRemaining) * 6).toFixed(2))
-        : null;
-    return {
-      ...scorecard,
-      ballsRemaining,
-      requiredRuns,
-      requiredRunRate,
-    };
-  }, [scorecard, unifiedMatch]);
-
   return {
     loading,
     error,
@@ -543,8 +530,8 @@ export function useMatchSocket(
     reconnectInSeconds,
     isOfflineSnapshot,
     offlineSavedAt,
-    match: unifiedMatch,
-    scorecard: unifiedScorecard,
+    match,
+    scorecard,
     openWindow,
     balls,
     inningsSummaries,

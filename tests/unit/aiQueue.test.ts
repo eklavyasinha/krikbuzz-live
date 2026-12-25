@@ -662,4 +662,116 @@ describe('AI Commentary & Quota Queue', () => {
 
     await db.close();
   });
+
+  it('unlocks healthy Flash/OpenRouter failover on Key Moments during Gemma circuit_open even after hourly corace cap, and does not open circuit on validation misses', async () => {
+    const db = createDbPool({
+      resolvedDbDriver: 'pglite',
+      DATABASE_URL: undefined,
+      PGLITE_DATA_DIR: 'memory',
+    });
+    await runMigrations(db);
+    const matchRepo = new MatchRepository(db);
+    const ballRepo = new BallRepository(db);
+    await matchRepo.ensureDemoMatchSeeded();
+
+    // Exact production audit reproduction:
+    // - 17:38 UTC (cumulativeAllowed = ceil(400 * 1058/1440) = 294)
+    // - Flash-Lite has 221 attempts today (179 remaining) and already hit baseHourlyCap=25 this hour
+    // - OpenRouter has 30 used (10 remaining) and already hit sharedHourlyCap=3 this hour
+    // - Groq is dailyExhausted
+    // - Gemma 26B starts failing with 503 UNAVAILABLE (circuit_open)
+    const now1738Utc = Date.UTC(2026, 11, 25, 17, 38, 0);
+    const tracker = new QuotaBudgetTracker([
+      { provider: 'gemini', model: 'gemma-4-26b-a4b-it', dailyLimit: 14_000, pacingMode: 'unpaced', allowedPriorities: 'all' },
+      { provider: 'gemini-flash', model: 'gemini-3.5-flash-lite', dailyLimit: 400, pacingMode: 'utc_day_cumulative', hourlyCap: 25, minDailyBuffer: 10, allowedPriorities: 'high_only' },
+      { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free', dailyLimit: 40, sharedProviderDailyCap: 40, sharedProviderHourlyCap: 3, pacingMode: 'utc_day_cumulative', hourlyCap: 3, minDailyBuffer: 4, allowedPriorities: 'high_only' },
+    ]);
+
+    for (let i = 0; i < 196; i++) {
+      tracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', Date.UTC(2026, 11, 25, 16, 0, 0));
+    }
+    for (let i = 0; i < 25; i++) {
+      tracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', now1738Utc);
+    }
+    for (let i = 0; i < 22; i++) {
+      tracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', Date.UTC(2026, 11, 25, 16, 0, 0));
+    }
+    for (let i = 0; i < 3; i++) {
+      tracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', now1738Utc);
+    }
+
+    // While Gemma is healthy: corace respects smooth intra-hour slicing (blocked after 25 / 3)
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3.5-flash-lite', 'high', now1738Utc, 'corace')).toBe(false);
+    expect(tracker.canAttempt('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'high', now1738Utc, 'corace')).toBe(false);
+    // In failover mode (Gemma unavailable/failed): accrued UTC headroom unlocks cleanly!
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3.5-flash-lite', 'high', now1738Utc, 'failover')).toBe(true);
+    expect(tracker.canAttempt('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'high', now1738Utc, 'failover')).toBe(true);
+
+    // Next: verify CommentaryService serves Key Moments cleanly when Gemma returns 503 even with prior hour quota usage
+    const failingGemma = new MockAiProvider(async () => {
+      throw new Error('503 UNAVAILABLE high demand');
+    }, 'gemini');
+    const healthyFlash = new MockAiProvider(async () => {
+      return 'Crushed cleanly over extra cover for a sparkling four by Nikhil Sawant!';
+    }, 'gemini-flash');
+
+    const service = new CommentaryService(failingGemma, ballRepo, null, {
+      providers: [
+        { provider: failingGemma, models: ['gemma-4-26b-a4b-it'], maxRpm: 600, timeoutMs: 1000 },
+        { provider: healthyFlash, models: ['gemini-3.5-flash-lite'], maxRpm: 600, timeoutMs: 1000 },
+      ],
+      budgetTracker: tracker,
+      concurrency: 1,
+      retryBackoffMs: 5,
+      circuitOpenThreshold: 3,
+      circuitBackoffsMs: [10_000, 20_000],
+    });
+
+    for (let s = 1; s <= 4; s++) {
+      const b = await ballRepo.appendBallAtomic({
+        matchId: 'demo',
+        cycle: 1,
+        innings: 1,
+        over: 1,
+        ballInOver: s,
+        legalBall: true,
+        batter: 'Nikhil Sawant',
+        nonStriker: 'Omkar Phadke',
+        bowler: 'Sujay Shenoy',
+        battingTeam: 'Mumbai Mariners',
+        runsOffBat: 4,
+        extrasType: null,
+        extrasRuns: 0,
+        totalRuns: 4,
+        isWicket: false,
+        wicketType: null,
+        playerOut: null,
+        scoreRuns: s * 4,
+        scoreWickets: 0,
+        scoreLegalBalls: s,
+        nextMatchStatus: 'live',
+        nextTarget: null,
+      });
+      service.enqueueForBall(b);
+      await service.queue.waitForIdle(2_000);
+    }
+
+    // Also verify validation rejections do NOT trip circuit_open on healthy upstream models
+    for (let r = 0; r < 6; r++) {
+      service.queue.router.recordFailure(
+        'gemini',
+        'gemma-4-26b-a4b-it',
+        new Error('Generated commentary failed factual validation')
+      );
+    }
+    const gemmaSnap = service.queue.router
+      .getSnapshot()
+      .models.find((m) => m.model === 'gemma-4-26b-a4b-it');
+    expect(gemmaSnap?.state).not.toBe('circuit_open');
+
+    await service.stop();
+    const res = await ballRepo.getBallsSince('demo', 0);
+    expect(res.balls.every((b) => b.commentarySource === 'ai' && b.commentaryModel === 'gemini-3.5-flash-lite')).toBe(true);
+    await db.close();
+  });
 });
