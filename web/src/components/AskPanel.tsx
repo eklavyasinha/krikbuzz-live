@@ -1,9 +1,39 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError, api } from '../lib/api';
+
+interface SpeechRecognitionResultEventLike {
+  results: ArrayLike<ArrayLike<{ transcript?: string }>>;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 const SAMPLE_QUESTIONS = [
   'What is the current score?',
@@ -19,6 +49,18 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
   const [answer, setAnswer] = useState<string | null>(null);
   const [askedQuestion, setAskedQuestion] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  useEffect(() => {
+    setVoiceSupported(getSpeechRecognitionCtor() !== null);
+    return () => {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
+    };
+  }, []);
 
   async function submitQuestion(qText: string) {
     if (!token || asking) return;
@@ -40,6 +82,71 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
       );
     } finally {
       setAsking(false);
+    }
+  }
+
+  function handleVoiceToggle() {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      setVoiceNote(null);
+      return;
+    }
+
+    const SpeechCtor = getSpeechRecognitionCtor();
+    if (!SpeechCtor) {
+      setVoiceNote('Voice Ask uses browser speech recognition (Chrome/Edge/Safari); type your question above.');
+      return;
+    }
+
+    try {
+      const recognition = new SpeechCtor();
+      recognition.lang = 'en-IN';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognitionRef.current = recognition;
+
+      setErrorMsg(null);
+      setVoiceNote('Listening… ask about scores, batters, bowlers, or overs.');
+      setListening(true);
+
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? '';
+        setListening(false);
+        recognitionRef.current = null;
+        if (!transcript) {
+          setVoiceNote('Could not catch that question — try speaking again or type above.');
+          return;
+        }
+        setVoiceNote(null);
+        setQuestion(transcript);
+        void submitQuestion(transcript);
+      };
+
+      recognition.onerror = (event) => {
+        setListening(false);
+        recognitionRef.current = null;
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setVoiceNote('Microphone access denied — type your question above instead.');
+        } else if (event.error === 'no-speech') {
+          setVoiceNote('No speech detected — tap Voice to try again.');
+        } else if (event.error !== 'aborted') {
+          setVoiceNote('Voice input unavailable right now — type your question above.');
+        } else {
+          setVoiceNote(null);
+        }
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+      };
+
+      recognition.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+      setVoiceNote('Unable to start microphone — type your question above.');
     }
   }
 
@@ -91,7 +198,7 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
                 e.preventDefault();
                 void submitQuestion(question);
               }}
-              style={{ display: 'flex', gap: 8 }}
+              style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
             >
               <label htmlFor="ask-input" className="sr-only">
                 Ask a match question
@@ -104,11 +211,39 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
                 placeholder="Ask about scores, batters, bowlers, overs…"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
+                style={{ flex: '1 1 200px' }}
               />
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleVoiceToggle}
+                disabled={asking}
+                aria-pressed={listening}
+                aria-label={listening ? 'Stop voice question' : 'Ask by voice'}
+                data-testid="voice-ask-btn"
+                title={
+                  voiceSupported
+                    ? 'Ask the match by voice (Web Speech API)'
+                    : 'Voice Ask (requires browser speech support)'
+                }
+              >
+                {listening ? 'Stop Mic' : 'Voice'}
+              </button>
               <button type="submit" className="btn btn-primary" disabled={asking}>
                 {asking ? 'Checking…' : 'Ask'}
               </button>
             </form>
+
+            {voiceNote && (
+              <div
+                className="mono"
+                role="status"
+                data-testid="voice-ask-status"
+                style={{ fontSize: 12, color: listening ? 'var(--accent-lime)' : 'var(--text-secondary)' }}
+              >
+                {voiceNote}
+              </div>
+            )}
           </>
         )}
 

@@ -203,7 +203,12 @@ export function createApp(deps: AppDependencies): Express {
       express.static(webDist, {
         extensions: ['html'],
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('.html')) {
+          if (
+            filePath.endsWith('.html') ||
+            filePath.endsWith('/sw.js') ||
+            filePath.endsWith('\\sw.js') ||
+            filePath.endsWith('.webmanifest')
+          ) {
             res.setHeader('Cache-Control', 'no-cache');
           }
         },

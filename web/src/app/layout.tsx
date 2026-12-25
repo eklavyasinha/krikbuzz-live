@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
+import { ServiceWorkerRegistrar } from '../components/ServiceWorkerRegistrar';
 import { AuthProvider } from '../hooks/useAuth';
 import './globals.css';
 
@@ -40,6 +41,7 @@ export const metadata: Metadata = {
   title: 'Krikbuzz Live — Real-Time T20 Cricket Match Centre',
   description:
     'Live T20 ball-by-ball cricket match centre with sub-second WebSocket updates, reconnect replay, over predictions, moderated fan chat, and grounded match Q&A.',
+  manifest: '/manifest.webmanifest',
   icons: {
     icon: '/favicon.svg',
   },
@@ -72,6 +74,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${inter.variable} ${barlowCondensed.variable} ${jetbrainsMono.variable}`}
     >
       <body>
+        <ServiceWorkerRegistrar />
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

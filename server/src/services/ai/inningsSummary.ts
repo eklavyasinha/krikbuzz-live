@@ -53,10 +53,18 @@ export function validateAiInningsSummary(
   rawText: string,
   factsReference: string
 ): { summary: string; highlights: [string, string, string] } | null {
-  const cleaned = rawText
+  const withoutThinking = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
+
+  const firstBrace = withoutThinking.indexOf('{');
+  const lastBrace = withoutThinking.lastIndexOf('}');
+  const cleaned =
+    firstBrace !== -1 && lastBrace > firstBrace
+      ? withoutThinking.slice(firstBrace, lastBrace + 1)
+      : withoutThinking;
 
   let parsed: { summary?: unknown; highlights?: unknown };
   try {
