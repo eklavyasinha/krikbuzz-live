@@ -121,13 +121,15 @@ Implemented in `server/src/services/ai/*`:
 
 - **Tokens:** Void `#090F15`, canvas `#0E161E`, elevated cards `#141F29` / `#1A2835`, primary broadcast accent `#B7E36A` (lime), alert crimson `#E36B6B` (wickets/errors only), and team identity accents `MAR` teal `#36B6A0` (also boundary `4` chips) / `BLZ` gold `#E8B84E` (also boundary `6` chips). Zero glassmorphism, zero purple-blue gradients.
 - **Typography:** Self-hosted `.woff2` `Barlow Condensed` (display scores & uppercase headers), `Inter` (UI body), and `JetBrains Mono` (tabular telemetry counters & badges) loaded via `next/font/local` for 100% network-free Docker builds.
-- **Components & Motion:** Stadium-night broadcast Hero with diagonal team split and SVG pitch geometry, lower-third Chase/Innings strip, Win Probability estimate track, Crease battle cards (initials avatars, partnership/last-wicket, SR/Economy mini-bars), Last-10-Overs Momentum strip + Manhattan & Worm SVGs, over-grouped Broadcast Timeline, Over Challenge game tiles, Top-3 Podium Leaderboard with rank arrows, initials-avatar moderated Fan Chat, sticky mini-scorebar on scroll, and responsive `390×844` mobile 5-tab bottom bar (`prefers-reduced-motion` honored cleanly).
+- **Components & Motion:** Stadium-night broadcast Hero with diagonal team split and SVG pitch geometry, lower-third Chase/Innings strip, Win Probability estimate track, Crease battle cards (initials avatars, partnership/last-wicket, SR/Economy mini-bars), Last-10-Overs Momentum strip + Manhattan & Worm SVGs, over-grouped Broadcast Timeline, Over Challenge game tiles, Top-3 Podium Leaderboard with rank arrows, initials-avatar moderated Fan Chat, Ask the Match with optional Web Speech API **Voice Ask** toggle (`AskPanel.tsx`), sticky mini-scorebar on scroll, and responsive `390×844` mobile 5-tab bottom bar (`prefers-reduced-motion` honored cleanly).
+- **PWA Offline Scorecard (Safe Network-Bypass Design):** `web/public/manifest.webmanifest` and `web/public/sw.js` (`Cache-Control: no-cache`, network-first HTML navigation, **explicit bypass for `/api/*` and `/ws*`** so live polling and WebSockets never receive stale SW cache responses), paired with `localStorage` scorecard/summary snapshots (`krikbuzz_offline_snapshot_<matchId>`) rendered offline behind an explicit cached-snapshot warning banner and auto-resynced on browser `'online'`.
 
 ---
 
 ## 8. What Breaks First at 100,000 Fans (Scaling Analysis)
 
-- **Tested capacity:** Verified locally up to 50 concurrent WebSocket clients (`TEST_RESULTS.md`).
+- **Tested capacity:** Verified on live Render up to 50 concurrent WebSocket clients (`gate:ws50`: `9ms` max fan-out spread, `478ms` max created-to-receive) and continuously across a 2-hour live soak (`2,341` balls, `0` gaps/dupes, `691/691` health OK).
+- **G1 Redis Status:** Intentionally omitted on single-instance Render Free deployment (no external Redis provisioned) to avoid adding an unnecessary failure surface; horizontal scale-out architecture is documented below.
 - **Theoretical bottlenecks at 100,000 concurrent fans:**
   1. Single-process `ws` fan-out & socket memory (~50–100 KB/connection ≈ 5–10 GB RAM plus Linux open-file-descriptor limits and single-core JSON broadcast CPU saturation).
   2. Reconnect storm ("thundering herd") hitting PostgreSQL `SELECT ... WHERE seq > since` simultaneously across 100k clients after a drop.

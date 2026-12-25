@@ -43,3 +43,11 @@ Maintain chronologically from Day 1 for the 15–20 minute AI walkthrough.
 
 13. **P4 G2 Idempotent AI Innings Summary (`innings_summaries`) with Strict 3-Highlight Verification**
     - **Why:** Implemented G2 strictly after M1–M7 & PR #3 passed on live `0dki`. Generating summaries asynchronously on `onInningsEnded` (and `innings_break` recovery) with `ON CONFLICT (match_id, cycle, innings) DO NOTHING` avoids duplicate generation or blocking innings breaks. Deterministic facts (top scorer, best bowler, turning-point over) anchor every highlight and `verifyPhrasedAnswerAgainstSummary` + exact `highlights.length === 3` check guarantees AI phrasing can never hallucinate extra runs or players.
+
+## 2026-12-25 — P4 Bonus Features & Final Production Hardening
+
+14. **PWA Offline Scorecard Without Caching Live API/WebSocket Traffic & Graceful Voice Ask**
+    - **Why:** Added `manifest.webmanifest`, `/sw.js`, `ServiceWorkerRegistrar`, and `localStorage` scorecard snapshots (`krikbuzz_offline_snapshot_<matchId>`) behind an explicit `"Offline cached scorecard"` banner so fans can inspect scorecards offline, while strictly bypassing `/api/*` and `/ws*` in `sw.js` and setting `Cache-Control: no-cache` on `sw.js` so live online streams never serve stale state. Added optional Web Speech API Voice Ask in `AskPanel.tsx` behind client feature detection with graceful unsupported/permission messaging.
+
+15. **G1 Redis Deferred on Single-Instance Render Free + G2 Parser Polish (`PR #5`)**
+    - **Why:** Left single-instance Render Free free of unprovisioned external Redis dependencies (`G1` deferred per P4 cut-order rather than shipping an untested mock dependency). Added `<think>` / JSON block extraction, trailing-zero decimal equivalence (`8.60 -> 8.6`), and full `env.groqModelList` failover targets for G2 innings summaries (`44/44` Vitest pass).
