@@ -1,6 +1,6 @@
 'use client';
 
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
 import type { BallEvent } from '../lib/types';
 
 function outcomeBadge(ball: BallEvent): { label: string; className: string } {
@@ -37,27 +37,20 @@ function buildClientFallbackText(ball: BallEvent): string {
   return `${ball.batter} collects ${ball.totalRuns} ${ball.totalRuns === 1 ? 'run' : 'runs'} off ${ball.bowler}. ${scoreLabel}.`;
 }
 
-function formatSourceLabel(ball: BallEvent, fallbackApplied: boolean): { label: string; isAi: boolean } {
+function formatSourceLabel(ball: BallEvent, fallbackApplied: boolean): { label: string } | null {
   if (!fallbackApplied && ball.commentarySource === 'ai') {
-    const providerTag =
-      ball.commentaryProvider === 'groq'
-        ? 'Groq'
-        : ball.commentaryProvider === 'openrouter'
-          ? 'OpenRouter'
-          : ball.commentaryProvider === 'gemini-flash'
-            ? 'Flash'
-            : ball.commentaryProvider === 'gemini'
-              ? 'Gemma'
-              : ball.commentaryProvider && ball.commentaryProvider !== 'mock'
-                ? ball.commentaryProvider
-                : 'Model';
-    return { label: `AI · ${providerTag}`, isAi: true };
+    return { label: 'AI' };
   }
-  return { label: 'Fallback', isAi: false };
+  return null;
 }
 
+const DEFAULT_VISIBLE_BALLS = 14;
+
 export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }) {
-  // Compute per-(cycle, innings, over) summaries for visible deliveries, marking truncated oldest slice as partial
+  const [showAll, setShowAll] = useState(false);
+  const visibleBalls = showAll ? balls : balls.slice(0, DEFAULT_VISIBLE_BALLS);
+
+  // Compute per-(cycle, innings, over) summaries for full received cycle balls
   const overSummaries = new Map<string, { runs: number; wickets: number; hasBallOne: boolean }>();
   for (const b of balls) {
     const key = `${b.cycle}-${b.innings}-${b.over}`;
@@ -86,7 +79,7 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
         </div>
       ) : (
         <div className="feed-list">
-          {balls.map((ball, idx) => {
+          {visibleBalls.map((ball, idx) => {
             const badge = outcomeBadge(ball);
             const overNotation = `${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'}`;
             const rowHighlight = ball.wicket.isWicket
@@ -97,7 +90,7 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                   ? ' feed-row--four'
                   : '';
 
-            const prev = idx > 0 ? balls[idx - 1] : null;
+            const prev = idx > 0 ? visibleBalls[idx - 1] : null;
             const showOverHeader =
               !prev || prev.over !== ball.over || prev.innings !== ball.innings;
             const overKey = `${ball.cycle}-${ball.innings}-${ball.over}`;
@@ -116,8 +109,8 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                       {ball.innings === 1 ? '1ST INNINGS' : '2ND INNINGS'} · OVER {ball.over}
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
-                      {ovStats
-                        ? `${!ovStats.hasBallOne ? 'shown: ' : ''}${ovStats.runs} run${ovStats.runs === 1 ? '' : 's'}${ovStats.wickets > 0 ? ` · ${ovStats.wickets} wkt` : ''} · `
+                      {ovStats && ovStats.hasBallOne
+                        ? `${ovStats.runs} run${ovStats.runs === 1 ? '' : 's'}${ovStats.wickets > 0 ? ` · ${ovStats.wickets} wkt` : ''} · `
                         : ''}
                       {ball.scoreAfter.runs}/{ball.scoreAfter.wickets} ({ball.scoreAfter.overs})
                     </span>
@@ -143,17 +136,16 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                       {sourceMeta && (
                         <span
                           className="mono"
-                          data-source={fallbackApplied ? 'fallback' : ball.commentarySource}
-                          title={ball.commentaryModel && !fallbackApplied ? `Model: ${ball.commentaryModel}` : undefined}
+                          data-source={ball.commentarySource}
                           style={{
-                            fontSize: 10.5,
-                            letterSpacing: '0.02em',
-                            padding: '1px 6px',
+                            fontSize: 10,
+                            letterSpacing: '0.04em',
+                            padding: '1px 5px',
                             borderRadius: 4,
-                            background: sourceMeta.isAi ? 'var(--surface-raised)' : 'transparent',
-                            border: sourceMeta.isAi ? '1px solid var(--border-hairline)' : '1px solid transparent',
-                            color: sourceMeta.isAi ? 'var(--text-secondary)' : 'var(--text-muted)',
-                            fontWeight: sourceMeta.isAi ? 600 : 400,
+                            background: 'var(--surface-raised)',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--text-muted)',
+                            fontWeight: 600,
                           }}
                         >
                           {sourceMeta.label}
@@ -176,6 +168,20 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
               </React.Fragment>
             );
           })}
+
+          {balls.length > DEFAULT_VISIBLE_BALLS && (
+            <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'center', background: 'var(--surface-raised)', borderTop: '1px solid var(--border-hairline)' }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowAll((v) => !v)}
+              >
+                {showAll
+                  ? `Show latest ${DEFAULT_VISIBLE_BALLS} deliveries`
+                  : `Show all ${balls.length} deliveries`}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

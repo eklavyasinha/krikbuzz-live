@@ -107,14 +107,47 @@ export class BallRepository {
 
   async appendBallAtomic(input: AppendBallInput): Promise<BallEvent> {
     return this.db.withTransaction(async (tx) => {
-      const { rows: matchRows } = await tx.query<{ last_seq: number }>(
-        'SELECT last_seq FROM matches WHERE id = $1 FOR UPDATE',
+      const { rows: matchRows } = await tx.query<{
+        last_seq: number;
+        status: MatchStatus;
+        cycle: number;
+        current_innings: 1 | 2;
+      }>(
+        'SELECT last_seq, status, cycle, current_innings FROM matches WHERE id = $1 FOR UPDATE',
         [input.matchId]
       );
 
       const currentMatch = matchRows[0];
       if (!currentMatch) {
         throw new Error(`Match ${input.matchId} not found`);
+      }
+
+      if (
+        currentMatch.status !== 'live' ||
+        currentMatch.cycle !== input.cycle ||
+        currentMatch.current_innings !== input.innings
+      ) {
+        throw new Error(
+          `STALE_SIMULATOR_STATE: expected live cycle ${currentMatch.cycle} inn ${currentMatch.current_innings}, got cycle ${input.cycle} inn ${input.innings}`
+        );
+      }
+
+      const { rows: limitRows } = await tx.query<{
+        inn_legal_balls: number;
+        bowler_legal_balls: number;
+      }>(
+        `SELECT COUNT(*) FILTER (WHERE legal_ball)::int AS inn_legal_balls,
+                COUNT(*) FILTER (WHERE legal_ball AND bowler = $4)::int AS bowler_legal_balls
+         FROM balls
+         WHERE match_id = $1 AND cycle = $2 AND innings = $3`,
+        [input.matchId, input.cycle, input.innings, input.bowler]
+      );
+      const limits = limitRows[0];
+      if (limits && limits.inn_legal_balls >= 120) {
+        throw new Error('INNINGS_OVER_LIMIT_REACHED: innings already completed 20.0 overs (120 legal balls)');
+      }
+      if (input.legalBall && limits && limits.bowler_legal_balls >= 24) {
+        throw new Error(`BOWLER_OVER_LIMIT_REACHED: ${input.bowler} already bowled 4.0 overs (24 legal balls)`);
       }
 
       const nextSeq = currentMatch.last_seq + 1;

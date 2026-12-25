@@ -336,6 +336,18 @@ button {
   border-color: var(--accent-coral-hover);
 }
 
+.btn-header-cta {
+  background: var(--hero-ink);
+  border-color: var(--hero-ink);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.btn-header-cta:hover:not(:disabled) {
+  background: #1D2939;
+  border-color: #1D2939;
+}
+
 .btn-ghost {
   background: transparent;
   border-color: var(--border-hairline);
@@ -505,15 +517,18 @@ button {
 }
 
 .team-shield {
-  width: 36px;
-  height: 36px;
+  width: auto;
+  min-width: 52px;
+  height: 34px;
+  padding: 0 9px;
   border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   font-family: var(--font-display), sans-serif;
   font-weight: 800;
-  font-size: 14px;
+  font-size: 13px;
   letter-spacing: 0.05em;
   color: #101828;
   flex-shrink: 0;
@@ -532,10 +547,12 @@ button {
     gap: 12px;
   }
   .team-shield {
-    width: 44px;
-    height: 44px;
+    min-width: 62px;
+    height: 40px;
+    padding: 0 11px;
+    gap: 6px;
     border-radius: 10px;
-    font-size: 16px;
+    font-size: 15px;
   }
 }
 
@@ -989,7 +1006,7 @@ button {
 
 @media (min-width: 1024px) {
   .workspace-grid {
-    grid-template-columns: minmax(0, 1.44fr) minmax(380px, 1fr);
+    grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr);
     align-items: start;
     gap: 20px;
   }
@@ -1493,7 +1510,16 @@ button {
   }
 }
 
+@media (max-width: 1023px) {
+  .hidden-mobile-tab {
+    display: none;
+  }
+}
+
 @media (min-width: 1024px) {
+  .hidden-desktop-tab {
+    display: none;
+  }
   .mobile-bottom-nav {
     display: none;
   }

@@ -104,6 +104,38 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
     return null;
   }
 
+  // Require complete, idiomatic sentences without trailing prepositions/cutoffs or broken over phrasing
+  if (!/[.!?]["')\]]*$/.test(singleLine)) {
+    return null;
+  }
+  if (/(?:^|\s)(?:of|at|to|for|with|by|in|on|from|the|a|an|and|or|but|as)\s*[.!?]["')\]]*$/i.test(singleLine)) {
+    return null;
+  }
+  if (/\bthe\s+\d+\.\d+\s+over\b/i.test(singleLine)) {
+    return null;
+  }
+
+  // Enforce true cricket strike rotation based on ball position & runs off bat
+  const endsOver = ball.legalBall && ball.ballInOver === 6;
+  const crossedEnds = ball.runsOffBat % 2 === 1;
+  const batterKeepsStrike = !ball.wicket.isWicket && (endsOver ? crossedEnds : !crossedEnds);
+  if (
+    !batterKeepsStrike &&
+    /\b(keeps?\s+(?:the\s+)?strike|retains?\s+(?:the\s+)?strike|stays?\s+on\s+strike)\b/i.test(
+      singleLine
+    )
+  ) {
+    return null;
+  }
+  if (
+    batterKeepsStrike &&
+    /\b(rotates?\s+(?:the\s+)?strike|switches?\s+ends|gives?\s+(?:up|away)\s+(?:the\s+)?strike|off\s+strike)\b/i.test(
+      singleLine
+    )
+  ) {
+    return null;
+  }
+
   // Prevent panic/collapse framing when batting side has lost <= 2 wickets (e.g. 48/1)
   if (
     ball.scoreAfter.wickets <= 2 &&
@@ -133,11 +165,22 @@ export function buildCommentaryPrompt(ball: BallEvent): string {
         ? 'innings LIVE, steady position'
         : `innings LIVE, ${ball.scoreAfter.wickets} down`
       : 'innings complete';
-  return `Inn${ball.innings} (${ball.scoreAfter.overs} ov${ball.legalBall ? '' : '*'}) | Bat: ${ball.batter} | Bowl: ${ball.bowler} | Outcome: ${outcomeTag} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} [${inningsStatus}]`;
+  const endsOver = ball.legalBall && ball.ballInOver === 6;
+  const crossedEnds = ball.runsOffBat % 2 === 1;
+  const strikeHint = ball.wicket.isWicket
+    ? 'batter dismissed'
+    : endsOver
+      ? crossedEnds
+        ? 'over ends, striker keeps strike'
+        : 'over ends, ends swap'
+      : crossedEnds
+        ? 'strike rotated'
+        : 'keeps strike';
+  return `Inn${ball.innings} (${ball.scoreAfter.overs} ov${ball.legalBall ? '' : '*'}) | Bat: ${ball.batter} | Bowl: ${ball.bowler} | Outcome: ${outcomeTag} (${strikeHint}) | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} [${inningsStatus}]`;
 }
 
 const COMMENTARY_SYSTEM_INSTRUCTION =
-  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Match Outcome strictly (never call 1r a boundary/six or 6r a four; never claim wicket/falls/strikes unless Outcome is WICKET; never say innings ends/finishes unless wickets=10 or overs=20.0; never say reeling if <=2 down). Never swap Bat and Bowl.';
+  'Write 1 complete, idiomatic cricket commentary sentence (max 140 chars, ending with . or !) from these facts. Match Outcome & strike note strictly (never say keeps strike after a mid-over single; never write "the 9.3 over"; never call 1r a boundary or 6r a four; never claim wicket/falls/strikes unless WICKET; never say innings ends unless wickets=10 or overs=20.0).';
 
 export interface CommentaryProviderEntry {
   provider: AiProvider;

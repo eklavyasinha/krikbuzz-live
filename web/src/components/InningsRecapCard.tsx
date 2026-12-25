@@ -18,16 +18,24 @@ export const InningsRecapCard = memo(function InningsRecapCard({
         <span className="panel-title">
           Innings {summary.innings} Summary
         </span>
-        <span
-          className="mono"
-          data-summary-source={summary.source}
-          style={{
-            fontSize: 10.5,
-            color: isAi ? 'var(--text-secondary)' : 'var(--text-muted)',
-          }}
-        >
-          {isAi ? 'AI Recap' : 'Computed Recap'}
-        </span>
+        {isAi && (
+          <span
+            className="mono"
+            data-summary-source={summary.source}
+            style={{
+              fontSize: 10,
+              letterSpacing: '0.04em',
+              padding: '1px 5px',
+              borderRadius: 4,
+              background: 'var(--surface-panel)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-muted)',
+              fontWeight: 600,
+            }}
+          >
+            AI
+          </span>
+        )}
       </div>
       <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>

@@ -176,11 +176,11 @@ export function PredictionsPanel({
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <span className="status-dot status-dot--live" aria-hidden="true" />
               <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
-                {activeTarget.innings === 1 ? '1ST INNINGS' : '2ND INNINGS'} · OVER {activeTarget.over} OPEN
+                PREDICT NEXT · INN {activeTarget.innings}, OVER {activeTarget.over}
               </span>
             </span>
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {existingForOpen ? 'LOCKED IN' : 'Closes 1st ball'}
+              {existingForOpen ? 'LOCKED' : 'Locks at 1st ball'}
             </span>
           </div>
         ) : (

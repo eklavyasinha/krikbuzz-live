@@ -122,6 +122,52 @@ describe('AI Commentary & Quota Queue', () => {
         midInningsNonWicket
       )
     ).toBe('Pranav pushes a single to long-on, taking Mumbai Mariners to 156/6.');
+
+    // Strike-change accuracy & idiomatic over phrasing
+    const midOverSingle = makeBall({
+      over: 12,
+      ballInOver: 4,
+      legalBall: true,
+      runsOffBat: 1,
+      totalRuns: 1,
+      wicket: { isWicket: false, type: null, playerOut: null },
+      scoreAfter: { runs: 74, wickets: 3, overs: '11.4', legalBalls: 70, runRate: 6.34 },
+    });
+    expect(
+      validateCommentaryOutput(
+        'Kunal keeps the strike with a quick single to deep midwicket.',
+        midOverSingle
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Bowler concedes one from the 11.4 over cleanly.',
+        midOverSingle
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Sawant pushes a tidy single and rotates the strike at 74/3.',
+        midOverSingle
+      )
+    ).toBe('Sawant pushes a tidy single and rotates the strike at 74/3.');
+
+    // Last ball of over (x.6): 1 run keeps strike for the next over; dot swaps strike
+    const overEndSingle = makeBall({
+      over: 6,
+      ballInOver: 6,
+      legalBall: true,
+      runsOffBat: 1,
+      totalRuns: 1,
+      wicket: { isWicket: false, type: null, playerOut: null },
+      scoreAfter: { runs: 57, wickets: 1, overs: '6.0', legalBalls: 36, runRate: 9.5 },
+    });
+    expect(
+      validateCommentaryOutput(
+        'Sawant keeps the strike with a smart single off the final ball of the over.',
+        overEndSingle
+      )
+    ).toBe('Sawant keeps the strike with a smart single off the final ball of the over.');
   });
 
   it('produces honest deterministic fallback commentary', () => {

@@ -118,6 +118,36 @@ describe('G2 AI Innings Summary (3 Grounded Highlights)', () => {
     expect(wrapped).not.toBeNull();
     expect(wrapped?.highlights).toHaveLength(3);
 
+    // Reject truncated mid-sentence summaries or highlights ending on prepositions/without terminal punctuation
+    expect(
+      validateAiInningsSummary(
+        JSON.stringify({
+          summary: 'Mumbai Mariners posted 158/6 in 20.0 overs, maintaining a blistering run rate of',
+          highlights: [
+            'Nikhil Sawant hit 64 off 41 balls (SR 156.1).',
+            'Raghav Krishnan claimed 3/22 in 4.0 overs (Econ 5.5).',
+            'Over 12 yielded 14 runs and 2 wickets.',
+          ],
+        }),
+        ref
+      )
+    ).toBeNull();
+
+    // Reject mismatched bowling figures like "3-4" when verified facts have "3/22"
+    expect(
+      validateAiInningsSummary(
+        JSON.stringify({
+          summary: 'Mumbai Mariners posted 158/6 in 20.0 overs.',
+          highlights: [
+            'Nikhil Sawant hit 64 off 41 balls (SR 156.1).',
+            'Raghav Krishnan delivered a 3-4 spell in 4.0 overs.',
+            'Over 12 yielded 14 runs and 2 wickets.',
+          ],
+        }),
+        ref
+      )
+    ).toBeNull();
+
     const db = createDbPool({
       resolvedDbDriver: 'pglite',
       DATABASE_URL: undefined,

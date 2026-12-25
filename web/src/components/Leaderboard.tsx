@@ -6,9 +6,15 @@ import type { LeaderboardEntry } from '../lib/types';
 export const Leaderboard = memo(function Leaderboard({
   entries,
   currentUserId,
+  currentInnings = 1,
+  currentOver = 1,
+  legalBalls = 0,
 }: {
   entries: LeaderboardEntry[];
   currentUserId?: string;
+  currentInnings?: 1 | 2;
+  currentOver?: number;
+  legalBalls?: number;
 }) {
   const prevRanksRef = useRef<Map<string, number>>(new Map());
   const [rankMoves, setRankMoves] = useState<Map<string, 'up' | 'down'>>(new Map());
@@ -59,12 +65,14 @@ export const Leaderboard = memo(function Leaderboard({
           <div className="leaderboard-empty">
             <span className="leaderboard-empty-badge mono">+10 EXACT · +3 ADJACENT</span>
             <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
-              Standings open after Over 1
+              {currentInnings === 1 && currentOver <= 1 && legalBalls < 6
+                ? 'Standings open after Over 1'
+                : 'No fan picks settled yet'}
             </div>
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
               Be the first on the board — pick <strong style={{ color: 'var(--text-primary)' }}>0–5</strong>,{' '}
               <strong style={{ color: 'var(--text-primary)' }}>6–10</strong>, or{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>11+</strong> runs in Over Challenge above before the first ball is bowled.
+              <strong style={{ color: 'var(--text-primary)' }}>11+</strong> runs for the upcoming over in Over Challenge above.
             </p>
           </div>
         </div>

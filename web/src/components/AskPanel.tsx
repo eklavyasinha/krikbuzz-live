@@ -4,6 +4,7 @@ import Link from 'next/link';
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError, api } from '../lib/api';
+import type { MatchScorecardFacts, MatchSummary } from '../lib/types';
 
 interface SpeechRecognitionResultEventLike {
   results: ArrayLike<ArrayLike<{ transcript?: string }>>;
@@ -42,7 +43,24 @@ const SAMPLE_QUESTIONS = [
   'How was the previous over?',
 ];
 
-export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
+export function AskPanel({
+  matchId = 'demo',
+  match = null,
+  scorecard = null,
+}: {
+  matchId?: string;
+  match?: MatchSummary | null;
+  scorecard?: MatchScorecardFacts | null;
+}) {
+  const activeInnCard =
+    scorecard?.innings.find((i) => i.innings === (match?.currentInnings ?? scorecard.currentInnings)) ??
+    scorecard?.innings[scorecard.innings.length - 1];
+  const topBatter = activeInnCard
+    ? [...activeInnCard.batters].sort((a, b) => b.runs - a.runs || a.ballsFaced - b.ballsFaced)[0]
+    : null;
+  const topBowler = activeInnCard
+    ? [...activeInnCard.bowlers].sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0]
+    : null;
   const { user, token } = useAuth();
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
@@ -166,13 +184,32 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
         </p>
 
         {!user ? (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              Sign in to ask live match statistics questions.
-            </span>
-            <Link href="/login" className="btn btn-primary btn-sm">
-              Sign In to Ask
-            </Link>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {SAMPLE_QUESTIONS.map((sq) => (
+                <span
+                  key={sq}
+                  style={{
+                    fontSize: 12,
+                    padding: '5px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-hairline)',
+                    background: 'var(--surface-raised)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {sq}
+                </span>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
+              <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                Sign in to ask live match statistics questions.
+              </span>
+              <Link href="/login" className="btn btn-primary btn-sm">
+                Sign In to Ask
+              </Link>
+            </div>
           </div>
         ) : (
           <>
@@ -270,6 +307,44 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
               </div>
             )}
             <div style={{ fontSize: 14.5, lineHeight: 1.58 }}>{answer}</div>
+          </div>
+        )}
+
+        {match && (
+          <div
+            style={{
+              paddingTop: 12,
+              borderTop: '1px solid var(--border-hairline)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: 10,
+            }}
+            aria-label="Current match quick reference"
+          >
+            <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-raised)', border: '1px solid var(--border-hairline)' }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)' }}>
+                Current Score
+              </div>
+              <div className="mono" style={{ fontSize: 13.5, fontWeight: 700, marginTop: 3 }}>
+                {match.score.runs}/{match.score.wickets} ({match.score.overs} ov)
+              </div>
+            </div>
+            <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-raised)', border: '1px solid var(--border-hairline)' }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)' }}>
+                Top Scorer
+              </div>
+              <div className="mono" style={{ fontSize: 13, fontWeight: 700, marginTop: 3 }}>
+                {topBatter ? `${topBatter.name} ${topBatter.runs}(${topBatter.ballsFaced})` : 'Pending'}
+              </div>
+            </div>
+            <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--surface-raised)', border: '1px solid var(--border-hairline)' }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)' }}>
+                Top Bowler
+              </div>
+              <div className="mono" style={{ fontSize: 13, fontWeight: 700, marginTop: 3 }}>
+                {topBowler ? `${topBowler.name} ${topBowler.wickets}-${topBowler.runsConceded}` : 'Pending'}
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getWsBaseUrl } from '../lib/api';
 import type {
   BallEvent,
@@ -131,6 +131,15 @@ export function useMatchSocket(
   const refreshScorecard = useCallback(async () => {
     try {
       const data = await api.getScorecard(matchId);
+      // Never overwrite newer WS ball state with an older HTTP scorecard response
+      if (data.match.lastSeq < lastSeqRef.current) {
+        setOpenWindow(data.openWindow);
+        if (Array.isArray(data.inningsSummaries)) {
+          setInningsSummaries(data.inningsSummaries);
+        }
+        return;
+      }
+      lastSeqRef.current = Math.max(lastSeqRef.current, data.match.lastSeq);
       setMatch(data.match);
       setScorecard(data.scorecard);
       setOpenWindow(data.openWindow);
@@ -320,7 +329,34 @@ export function useMatchSocket(
           if (event === 'cycle_start') {
             setInningsSummaries([]);
           }
-          if (event === 'cycle_start' || event === 'innings_end' || event === 'match_end') {
+          if (
+            event === 'cycle_start' ||
+            event === 'innings_end' ||
+            event === 'match_end' ||
+            event === 'snapshot'
+          ) {
+            if (typeof payload.lastSeq === 'number' && payload.lastSeq >= lastSeqRef.current) {
+              lastSeqRef.current = payload.lastSeq;
+              setMatch((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: (payload.status as MatchSummary['status']) ?? prev.status,
+                      cycle: typeof payload.cycle === 'number' ? payload.cycle : prev.cycle,
+                      currentInnings:
+                        payload.currentInnings === 1 || payload.currentInnings === 2
+                          ? payload.currentInnings
+                          : prev.currentInnings,
+                      target:
+                        payload.target === null || typeof payload.target === 'number'
+                          ? (payload.target as number | null)
+                          : prev.target,
+                      score: (payload.score as MatchSummary['score']) ?? prev.score,
+                      lastSeq: payload.lastSeq as number,
+                    }
+                  : prev
+              );
+            }
             if (announcementsRef.current && typeof payload.message === 'string') {
               setLiveAnnouncement(payload.message);
             }
@@ -456,6 +492,50 @@ export function useMatchSocket(
     setReloadNonce((n) => n + 1);
   }, []);
 
+  // Derive one authoritative seq-synced snapshot across Hero, Sticky Bar, Lower-Third, and Timeline
+  const unifiedMatch = useMemo<MatchSummary | null>(() => {
+    if (!match) return null;
+    const head = balls[0];
+    if (head && head.cycle === match.cycle && head.seq > match.lastSeq) {
+      return {
+        ...match,
+        currentInnings: head.innings,
+        score: head.scoreAfter,
+        lastSeq: head.seq,
+        updatedAt: head.createdAt,
+      };
+    }
+    return match;
+  }, [match, balls]);
+
+  const unifiedScorecard = useMemo<MatchScorecardFacts | null>(() => {
+    if (!scorecard) return null;
+    if (!unifiedMatch) return scorecard;
+    if (unifiedMatch.status === 'innings_break' && unifiedMatch.target !== null) {
+      return {
+        ...scorecard,
+        ballsRemaining: 120,
+        requiredRuns: unifiedMatch.target,
+        requiredRunRate: Number((unifiedMatch.target / 20).toFixed(2)),
+      };
+    }
+    const ballsRemaining = Math.max(0, 120 - unifiedMatch.score.legalBalls);
+    const requiredRuns =
+      unifiedMatch.currentInnings === 2 && unifiedMatch.target !== null
+        ? Math.max(0, unifiedMatch.target - unifiedMatch.score.runs)
+        : null;
+    const requiredRunRate =
+      requiredRuns !== null && ballsRemaining > 0
+        ? Number(((requiredRuns / ballsRemaining) * 6).toFixed(2))
+        : null;
+    return {
+      ...scorecard,
+      ballsRemaining,
+      requiredRuns,
+      requiredRunRate,
+    };
+  }, [scorecard, unifiedMatch]);
+
   return {
     loading,
     error,
@@ -463,8 +543,8 @@ export function useMatchSocket(
     reconnectInSeconds,
     isOfflineSnapshot,
     offlineSavedAt,
-    match,
-    scorecard,
+    match: unifiedMatch,
+    scorecard: unifiedScorecard,
     openWindow,
     balls,
     inningsSummaries,

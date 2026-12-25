@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_LEGAL_BALLS_PER_INNINGS,
+  MAX_OVERS_PER_BOWLER,
   createInitialInningsState,
   generateNextDelivery,
   reconstructInningsState,
 } from '../../server/src/simulator/engine.js';
+import { createDbPool } from '../../server/src/db/client.js';
+import { runMigrations } from '../../server/src/db/migrate.js';
+import { BallRepository } from '../../server/src/repositories/ballRepo.js';
+import { MatchRepository } from '../../server/src/repositories/matchRepo.js';
 import { buildScoreSnapshot, type BallEvent } from '../../server/src/types/match.js';
 
 function makeRng(seq: number[]): () => number {
@@ -97,5 +103,99 @@ describe('Cricket Simulator Engine', () => {
     expect(rebuilt.strikerIndex).toBe(state.strikerIndex);
     expect(rebuilt.nonStrikerIndex).toBe(state.nonStrikerIndex);
     expect(rebuilt.bowlerOvers).toEqual(state.bowlerOvers);
+  });
+
+  it('enforces max 4 overs (24 legal balls) per bowler and <= 20 overs (120 legal balls) per innings across full simulated T20 innings', () => {
+    for (let run = 1; run <= 25; run++) {
+      const state = createInitialInningsState('demo', run, 1, null);
+      const bowlerLegalCounts = new Map<string, number>();
+      let legalBalls = 0;
+
+      while (!state.isComplete) {
+        const d = generateNextDelivery(state);
+        if (d.legalBall) {
+          legalBalls += 1;
+          bowlerLegalCounts.set(d.bowler, (bowlerLegalCounts.get(d.bowler) ?? 0) + 1);
+        }
+      }
+
+      expect(legalBalls).toBeLessThanOrEqual(MAX_LEGAL_BALLS_PER_INNINGS);
+      for (const [, count] of bowlerLegalCounts) {
+        expect(count).toBeLessThanOrEqual(MAX_OVERS_PER_BOWLER * 6);
+      }
+    }
+  });
+
+  it('rejects database insertion exceeding 120 innings legal balls or 24 bowler legal balls', async () => {
+    const db = createDbPool({
+      resolvedDbDriver: 'pglite',
+      DATABASE_URL: undefined,
+      PGLITE_DATA_DIR: 'memory',
+    });
+    await runMigrations(db);
+    const matchRepo = new MatchRepository(db);
+    const ballRepo = new BallRepository(db);
+    await matchRepo.ensureDemoMatchSeeded();
+
+    // Bowl 24 legal balls (4 overs) cleanly by Chirag Nadkarni across overs 1, 3, 5, 7
+    let seq = 0;
+    for (const over of [1, 3, 5, 7]) {
+      for (let b = 1; b <= 6; b++) {
+        seq += 1;
+        await ballRepo.appendBallAtomic({
+          matchId: 'demo',
+          cycle: 1,
+          innings: 1,
+          over,
+          ballInOver: b,
+          legalBall: true,
+          batter: 'Nikhil Sawant',
+          nonStriker: 'Omkar Phadke',
+          bowler: 'Chirag Nadkarni',
+          battingTeam: 'Mumbai Mariners',
+          runsOffBat: 1,
+          extrasType: null,
+          extrasRuns: 0,
+          totalRuns: 1,
+          isWicket: false,
+          wicketType: null,
+          playerOut: null,
+          scoreRuns: seq,
+          scoreWickets: 0,
+          scoreLegalBalls: seq,
+          nextMatchStatus: 'live',
+          nextTarget: null,
+        });
+      }
+    }
+
+    await expect(
+      ballRepo.appendBallAtomic({
+        matchId: 'demo',
+        cycle: 1,
+        innings: 1,
+        over: 8,
+        ballInOver: 1,
+        legalBall: true,
+        batter: 'Nikhil Sawant',
+        nonStriker: 'Omkar Phadke',
+        bowler: 'Chirag Nadkarni',
+        battingTeam: 'Mumbai Mariners',
+        runsOffBat: 0,
+        extrasType: null,
+        extrasRuns: 0,
+        totalRuns: 0,
+        isWicket: false,
+        wicketType: null,
+        playerOut: null,
+        scoreRuns: seq,
+        scoreWickets: 0,
+        scoreLegalBalls: seq + 1,
+        nextMatchStatus: 'live',
+        nextTarget: null,
+      })
+    ).rejects.toThrow('BOWLER_OVER_LIMIT_REACHED');
+
+    await db.close();
   });
 });

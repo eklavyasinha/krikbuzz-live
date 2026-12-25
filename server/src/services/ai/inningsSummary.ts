@@ -49,6 +49,21 @@ export function buildDeterministicInningsSummary(
   return { summary, highlights: [h1, h2, h3] };
 }
 
+function isCompleteSentence(text: string): boolean {
+  const trimmed = text.trim();
+  if (!/[.!?]["')\]]*$/.test(trimmed)) {
+    return false;
+  }
+  if (
+    /(?:^|\s)(?:of|at|to|for|with|by|in|on|from|the|a|an|and|or|but|as|while|into|maintaining|scoring|claiming|taking)\s*[.!?]["')\]]*$/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function validateAiInningsSummary(
   rawText: string,
   factsReference: string
@@ -78,7 +93,7 @@ export function validateAiInningsSummary(
   }
 
   const summary = parsed.summary.replace(/\s+/g, ' ').trim();
-  if (summary.length < 15 || summary.length > 240) {
+  if (summary.length < 15 || summary.length > 240 || !isCompleteSentence(summary)) {
     return null;
   }
 
@@ -90,11 +105,26 @@ export function validateAiInningsSummary(
   for (const h of parsed.highlights) {
     if (typeof h !== 'string') return null;
     const item = h.replace(/\s+/g, ' ').trim();
-    if (item.length < 12 || item.length > 180) return null;
+    if (item.length < 12 || item.length > 180 || !isCompleteSentence(item)) return null;
     highlights.push(item);
   }
 
+  // Verify bowling figures W/R or W-R match exact W/R pair in verified facts (prevents e.g. 3-4 vs 3/44)
+  const refBowlFigures = new Set(
+    [...factsReference.matchAll(/\b(\d{1,2})\/(\d{1,3})\b/g)].map((m) => `${m[1]}/${m[2]}`)
+  );
   const combined = `${summary} ${highlights.join(' ')}`;
+  for (const pairMatch of combined.matchAll(/\b(\d)[-/‑](\d{1,3})\b/g)) {
+    const asSlash = `${pairMatch[1]}/${pairMatch[2]}`;
+    // Ignore over-range style numbers like 10-15 or wicket-score pairs already present as W-R
+    const rawPair = pairMatch[0];
+    if (factsReference.includes(asSlash) || factsReference.includes(rawPair)) continue;
+    // Allow score notations like 191/6; reject short X-Y bowling figure mismatches when W/R doesn't exist
+    if (Number(pairMatch[2]) < 100 && refBowlFigures.size > 0 && !refBowlFigures.has(asSlash)) {
+      return null;
+    }
+  }
+
   if (!verifyPhrasedAnswerAgainstSummary(combined, factsReference)) {
     return null;
   }
@@ -141,7 +171,7 @@ export class InningsSummaryService {
           model: target.model,
           systemInstruction: INNINGS_SUMMARY_SYSTEM_PROMPT,
           prompt: `Verified Innings Facts:\nSummary: ${base.summary}\n1. ${base.highlights[0]}\n2. ${base.highlights[1]}\n3. ${base.highlights[2]}`,
-          maxOutputTokens: 320,
+          maxOutputTokens: 512,
           temperature: 0.2,
           timeoutMs: target.timeoutMs ?? 4500,
         });

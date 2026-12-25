@@ -37,6 +37,21 @@ function getInitials(fullName: string): string {
   return fullName.slice(0, 2).toUpperCase();
 }
 
+function TeamCrest({ variant, label }: { variant: 'mar' | 'blz'; label: string }) {
+  return (
+    <span className={`team-shield team-shield--${variant}`} aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+        {variant === 'mar' ? (
+          <path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z" />
+        ) : (
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+        )}
+      </svg>
+      <span>{label}</span>
+    </span>
+  );
+}
+
 interface ScoreboardProps {
   match: MatchSummary;
   scorecard: MatchScorecardFacts | null;
@@ -147,13 +162,15 @@ export const Scoreboard = memo(function Scoreboard({
             {match.teams[1].shortName})
           </h1>
 
-          {/* Clean Top Meta Row */}
+          {/* Authentic Match Centre Meta Bar (Fictional Demo Teams/Venue) */}
           <div className="hero-topbar">
             <div className="hero-match-meta">
-              <span style={{ color: '#D0D5DD' }}>Krikbuzz T20</span>
+              <span style={{ color: '#FFFFFF' }}>Krikbuzz T20</span>
               <span>·</span>
-              <span style={{ color: '#98A2B3' }}>
-                {match.status === 'completed' ? 'Final Scorecard' : 'Live 20-Over Match'}
+              <span style={{ color: '#D0D5DD' }}>Arabian Sea Oval (Demo)</span>
+              <span className="hide-mobile-inline">·</span>
+              <span className="hide-mobile-inline" style={{ color: '#98A2B3' }}>
+                {match.cycle % 2 === 1 ? match.teams[0].shortName : match.teams[1].shortName} won toss, elected to bat · 25 Dec 2026
               </span>
             </div>
 
@@ -166,9 +183,7 @@ export const Scoreboard = memo(function Scoreboard({
           {/* Symmetric Team Flanks + Dominant Condensed Score Center */}
           <div className="hero-center-band">
             <div className="hero-team-wing">
-              <span className="team-shield team-shield--mar" aria-hidden="true">
-                {match.teams[0].shortName}
-              </span>
+              <TeamCrest variant="mar" label={match.teams[0].shortName} />
               <div style={{ minWidth: 0 }}>
                 <div className="hero-team-name">{match.teams[0].name}</div>
                 <div
@@ -208,9 +223,7 @@ export const Scoreboard = memo(function Scoreboard({
             </div>
 
             <div className="hero-team-wing hero-team-wing--right">
-              <span className="team-shield team-shield--blz" aria-hidden="true">
-                {match.teams[1].shortName}
-              </span>
+              <TeamCrest variant="blz" label={match.teams[1].shortName} />
               <div style={{ minWidth: 0 }}>
                 <div className="hero-team-name">{match.teams[1].name}</div>
                 <div
@@ -319,7 +332,6 @@ export const Scoreboard = memo(function Scoreboard({
             <span
               className="display-caps"
               style={{ fontSize: 11, color: 'var(--text-muted)' }}
-              title="Logistic estimate derived from live runs, balls remaining, wickets in hand, and run rates"
             >
               Win Probability (Est.)
             </span>

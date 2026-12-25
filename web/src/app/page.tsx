@@ -15,10 +15,10 @@ import { Scorecard } from '../components/Scorecard';
 import { useAuth } from '../hooks/useAuth';
 import { useMatchSocket } from '../hooks/useMatchSocket';
 
-type MobileTab = 'live' | 'scorecard' | 'predict' | 'chat' | 'ask';
+type ActiveTab = 'live' | 'scorecard' | 'predict' | 'chat' | 'ask';
 type DesktopLeftTab = 'live' | 'scorecard' | 'ask';
 
-function NavIcon({ tab }: { tab: MobileTab }) {
+function NavIcon({ tab }: { tab: ActiveTab }) {
   switch (tab) {
     case 'live':
       return (
@@ -59,7 +59,7 @@ function NavIcon({ tab }: { tab: MobileTab }) {
 export default function HomePage() {
   const { user, logout } = useAuth();
   const [announcementsEnabled, setAnnouncementsEnabled] = useState(true);
-  const [mobileTab, setMobileTab] = useState<MobileTab>('live');
+  const [mobileTab, setMobileTab] = useState<ActiveTab>('live');
   const [desktopTab, setDesktopTab] = useState<DesktopLeftTab>('live');
   const [showMiniScorebar, setShowMiniScorebar] = useState(false);
   const heroSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -165,7 +165,7 @@ export default function HomePage() {
                 <Link href="/login" className="btn btn-ghost btn-sm">
                   Sign In
                 </Link>
-                <Link href="/signup" className="btn btn-primary btn-sm">
+                <Link href="/signup" className="btn btn-header-cta btn-sm">
                   Sign Up
                 </Link>
               </>
@@ -311,32 +311,23 @@ export default function HomePage() {
                     </div>
                   </div>
 
-                  {desktopTab === 'live' &&
-                  (mobileTab === 'live' || mobileTab === 'predict' || mobileTab === 'chat') ? (
-                    <>
-                      {inningsSummaries.length > 0 && (
-                        <InningsRecapCard
-                          summary={inningsSummaries[inningsSummaries.length - 1]!}
-                        />
-                      )}
-                      {scorecard && scorecard.innings.length > 0 && (
-                        <MatchCharts
-                          innings={scorecard.innings}
-                          target={scorecard.target}
-                          teamAName={match.teams[0].name}
-                        />
-                      )}
+                  <div className={desktopTab === 'live' ? '' : 'hidden-desktop-tab'}>
+                    <div className={mobileTab === 'live' ? '' : 'hidden-mobile-tab'}>
                       <BallFeed balls={balls} />
-                    </>
-                  ) : null}
+                    </div>
+                  </div>
 
-                  {desktopTab === 'scorecard' || mobileTab === 'scorecard' ? (
-                    <Scorecard scorecard={scorecard} inningsSummaries={inningsSummaries} />
-                  ) : null}
+                  <div className={desktopTab === 'scorecard' ? '' : 'hidden-desktop-tab'}>
+                    <div className={mobileTab === 'scorecard' ? '' : 'hidden-mobile-tab'}>
+                      <Scorecard scorecard={scorecard} inningsSummaries={inningsSummaries} />
+                    </div>
+                  </div>
 
-                  {desktopTab === 'ask' || mobileTab === 'ask' ? (
-                    <AskPanel matchId={match.id} />
-                  ) : null}
+                  <div className={desktopTab === 'ask' ? '' : 'hidden-desktop-tab'}>
+                    <div className={mobileTab === 'ask' ? '' : 'hidden-mobile-tab'}>
+                      <AskPanel matchId={match.id} match={match} scorecard={scorecard} />
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -351,7 +342,13 @@ export default function HomePage() {
                   />
                 </div>
                 <div className={mobileTab === 'predict' ? '' : 'desktop-only-sidebar'}>
-                  <Leaderboard entries={leaderboard} currentUserId={user?.id} />
+                  <Leaderboard
+                    entries={leaderboard}
+                    currentUserId={user?.id}
+                    currentInnings={match.currentInnings}
+                    currentOver={Math.floor(match.score.legalBalls / 6) + 1}
+                    legalBalls={match.score.legalBalls}
+                  />
                 </div>
                 <div className={mobileTab === 'chat' ? '' : 'desktop-only-sidebar'}>
                   <ChatPanel

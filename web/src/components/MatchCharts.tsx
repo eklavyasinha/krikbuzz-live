@@ -167,7 +167,7 @@ export const MatchCharts = memo(function MatchCharts({
                   {ov.runs}
                 </span>
                 <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                  {inn2 ? `${ov.innings}.${ov.over}` : `Ov${ov.over}`}
+                  {inn2 ? `I${ov.innings}·${ov.over}` : `Ov ${ov.over}`}
                 </span>
               </div>
             );

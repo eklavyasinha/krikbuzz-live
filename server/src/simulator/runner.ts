@@ -57,6 +57,7 @@ export class MatchSimulatorRunner {
   private transitionReadyAt = 0;
   private pendingTransition: 'to_innings_2' | 'to_next_cycle' | null = null;
   private stepping = false;
+  private activeTickPromise: Promise<BallEvent | null> | null = null;
   private stopped = false;
   private needsReconcile = false;
 
@@ -228,7 +229,8 @@ export class MatchSimulatorRunner {
     if (this.stepping || this.stopped) return null;
     this.stepping = true;
 
-    try {
+    const run = async (): Promise<BallEvent | null> => {
+      try {
       const hasLock = await this.lockRepo.tryAcquireOrRenew(this.matchId, this.holderId);
       if (!hasLock) {
         log.debug('Standing by: another simulator leader holds lease', {
@@ -364,11 +366,32 @@ export class MatchSimulatorRunner {
 
       return persistedBall;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        msg.includes('STALE_SIMULATOR_STATE') ||
+        msg.includes('INNINGS_OVER_LIMIT_REACHED') ||
+        msg.includes('BOWLER_OVER_LIMIT_REACHED') ||
+        msg.includes('NO_ELIGIBLE_BOWLER_UNDER_4_OVERS')
+      ) {
+        log.warn('Simulator state diverged; forcing DB re-sync before next tick', {
+          matchId: this.matchId,
+          reason: msg,
+        });
+        this.state = null;
+        this.pendingTransition = null;
+        return null;
+      }
       log.error('Simulator tick failed', { matchId: this.matchId, err });
       return null;
     } finally {
       this.stepping = false;
+      this.activeTickPromise = null;
     }
+    };
+
+    const promise = run();
+    this.activeTickPromise = promise;
+    return promise;
   }
 
   private async applyPendingTransition(): Promise<void> {
@@ -442,6 +465,9 @@ export class MatchSimulatorRunner {
   async stop(): Promise<void> {
     this.stopped = true;
     this.pause();
+    if (this.activeTickPromise) {
+      await this.activeTickPromise.catch(() => {});
+    }
     await this.lockRepo.release(this.matchId, this.holderId).catch((err) => {
       log.warn('Failed releasing simulator lock during shutdown', { err });
     });

@@ -27,6 +27,7 @@ export interface InningsState {
   currentBowler: string;
   lastBowler: string | null;
   bowlerOvers: Record<string, number>;
+  bowlerLegalBalls: Record<string, number>;
   isComplete: boolean;
 }
 
@@ -73,24 +74,42 @@ export function selectNextBowler(
   bowlingSquad: FictionalSquad,
   bowlerOvers: Record<string, number>,
   lastBowler: string | null,
-  rng: () => number
+  rng: () => number,
+  bowlerLegalBalls: Record<string, number> = {},
+  completedOvers = 0
 ): string {
   const bowlers = bowlingSquad.players.filter((p) => p.canBowl).map((p) => p.name);
-  const candidates = bowlers.filter(
-    (name) => name !== lastBowler && (bowlerOvers[name] ?? 0) < MAX_OVERS_PER_BOWLER
+  const maxLegal = MAX_OVERS_PER_BOWLER * 6;
+  const eligible = bowlers.filter(
+    (name) =>
+      name !== lastBowler &&
+      (bowlerOvers[name] ?? 0) < MAX_OVERS_PER_BOWLER &&
+      (bowlerLegalBalls[name] ?? 0) < maxLegal
   );
 
-  if (candidates.length > 0) {
-    return candidates[Math.floor(rng() * candidates.length)]!;
+  const oversRemainingAfterNext = MAX_OVERS_PER_INNINGS - (completedOvers + 1);
+  const safeCandidates =
+    oversRemainingAfterNext >= 1
+      ? eligible.filter((candidate) =>
+          bowlers.some(
+            (other) =>
+              other !== candidate &&
+              (bowlerOvers[other] ?? 0) < MAX_OVERS_PER_BOWLER &&
+              (bowlerLegalBalls[other] ?? 0) < maxLegal
+          )
+        )
+      : eligible;
+
+  const pool = safeCandidates.length > 0 ? safeCandidates : eligible;
+  if (pool.length > 0) {
+    // Spread overs cleanly across bowlers so none hit 4-over cap unevenly early
+    const minLegal = Math.min(...pool.map((n) => bowlerLegalBalls[n] ?? 0));
+    const balanced = pool.filter((n) => (bowlerLegalBalls[n] ?? 0) <= minLegal + 6);
+    const chosenPool = balanced.length > 0 ? balanced : pool;
+    return chosenPool[Math.floor(rng() * chosenPool.length)]!;
   }
 
-  // Fallback if quota conflicts late in an innings: relax 4-over cap before repeating bowler
-  const nonConsecutive = bowlers.filter((name) => name !== lastBowler);
-  if (nonConsecutive.length > 0) {
-    return nonConsecutive[Math.floor(rng() * nonConsecutive.length)]!;
-  }
-
-  return bowlers[0]!;
+  throw new Error('NO_ELIGIBLE_BOWLER_UNDER_4_OVERS');
 }
 
 export function createInitialInningsState(
@@ -117,6 +136,7 @@ export function createInitialInningsState(
     currentBowler: bowlers[0]!.name,
     lastBowler: null,
     bowlerOvers: {},
+    bowlerLegalBalls: {},
     isComplete: false,
   };
 }
@@ -149,6 +169,11 @@ export function reconstructInningsState(
       Math.max(state.strikerIndex, state.nonStrikerIndex) + 1
     );
 
+    if (ball.legalBall) {
+      state.bowlerLegalBalls[ball.bowler] = (state.bowlerLegalBalls[ball.bowler] ?? 0) + 1;
+      state.bowlerOvers[ball.bowler] = Math.floor(state.bowlerLegalBalls[ball.bowler]! / 6);
+    }
+
     if (ball.wicket.isWicket && state.wickets < MAX_WICKETS && state.nextBatterIndex < 11) {
       state.strikerIndex = state.nextBatterIndex;
       state.nextBatterIndex += 1;
@@ -161,18 +186,20 @@ export function reconstructInningsState(
     }
 
     if (ball.legalBall && state.legalBalls > 0 && state.legalBalls % 6 === 0) {
-      state.bowlerOvers[state.currentBowler] =
-        (state.bowlerOvers[state.currentBowler] ?? 0) + 1;
       const tmp = state.strikerIndex;
       state.strikerIndex = state.nonStrikerIndex;
       state.nonStrikerIndex = tmp;
       state.lastBowler = state.currentBowler;
-      state.currentBowler = selectNextBowler(
-        state.bowlingSquad,
-        state.bowlerOvers,
-        state.lastBowler,
-        rng
-      );
+      if (!checkInningsEnded(state.innings, state.runs, state.wickets, state.legalBalls, state.target)) {
+        state.currentBowler = selectNextBowler(
+          state.bowlingSquad,
+          state.bowlerOvers,
+          state.lastBowler,
+          rng,
+          state.bowlerLegalBalls,
+          Math.floor(state.legalBalls / 6)
+        );
+      }
     }
   }
 
@@ -279,13 +306,24 @@ export function generateNextDelivery(
   state: InningsState,
   rng: () => number = Math.random
 ): GeneratedDelivery {
-  if (state.isComplete) {
+  if (state.isComplete || state.legalBalls >= MAX_LEGAL_BALLS_PER_INNINGS) {
     throw new Error('Cannot generate delivery for completed innings');
   }
 
   const striker = state.battingSquad.players[state.strikerIndex]!.name;
   const nonStriker = state.battingSquad.players[state.nonStrikerIndex]!.name;
-  const bowler = state.currentBowler;
+  let bowler = state.currentBowler;
+  if ((state.bowlerLegalBalls[bowler] ?? 0) >= MAX_OVERS_PER_BOWLER * 6) {
+    bowler = selectNextBowler(
+      state.bowlingSquad,
+      state.bowlerOvers,
+      state.lastBowler,
+      rng,
+      state.bowlerLegalBalls,
+      Math.floor(state.legalBalls / 6)
+    );
+    state.currentBowler = bowler;
+  }
 
   const over = Math.floor(state.legalBalls / 6) + 1;
   const outcome = sampleDeliveryOutcome(rng);
@@ -302,6 +340,10 @@ export function generateNextDelivery(
   state.runs = nextRuns;
   state.wickets = nextWickets;
   state.legalBalls = nextLegalBalls;
+  if (outcome.legalBall) {
+    state.bowlerLegalBalls[bowler] = (state.bowlerLegalBalls[bowler] ?? 0) + 1;
+    state.bowlerOvers[bowler] = Math.floor(state.bowlerLegalBalls[bowler]! / 6);
+  }
 
   const playerOut = outcome.isWicket ? striker : null;
   if (outcome.isWicket && nextWickets < MAX_WICKETS && state.nextBatterIndex < 11) {
@@ -326,7 +368,6 @@ export function generateNextDelivery(
   state.isComplete = inningsEnded;
 
   if (overCompleted && !inningsEnded) {
-    state.bowlerOvers[bowler] = (state.bowlerOvers[bowler] ?? 0) + 1;
     const tmp = state.strikerIndex;
     state.strikerIndex = state.nonStrikerIndex;
     state.nonStrikerIndex = tmp;
@@ -335,7 +376,9 @@ export function generateNextDelivery(
       state.bowlingSquad,
       state.bowlerOvers,
       state.lastBowler,
-      rng
+      rng,
+      state.bowlerLegalBalls,
+      Math.floor(nextLegalBalls / 6)
     );
   }
 
