@@ -11,6 +11,7 @@ export interface AiGenerationRequest {
   maxOutputTokens: number;
   temperature?: number;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export interface AiGenerationResult {
@@ -20,6 +21,7 @@ export interface AiGenerationResult {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  externalRemainingDaily?: number;
 }
 
 export interface AiProvider {
@@ -59,17 +61,24 @@ export class GeminiAiProvider implements AiProvider {
     const client = this.getClient(serverTimeoutMs, useBetaApi);
 
     const runWithClientTimeout = async <T>(promise: Promise<T>): Promise<T> => {
-      if (req.timeoutMs >= serverTimeoutMs) {
-        return promise;
+      if (req.signal?.aborted) {
+        throw new Error(`Aborted call for ${req.model}`);
       }
       return Promise.race([
         promise,
-        new Promise<never>((_, reject) =>
-          setTimeout(
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(
             () => reject(new Error(`Gemini client timeout after ${req.timeoutMs}ms`)),
             req.timeoutMs
-          )
-        ),
+          );
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(new Error(`Gemini call aborted for ${req.model}`));
+          };
+          if (req.signal) {
+            req.signal.addEventListener('abort', onAbort, { once: true });
+          }
+        }),
       ]);
     };
 
@@ -140,6 +149,20 @@ export class GeminiAiProvider implements AiProvider {
         totalTokens: usage?.total_tokens ?? 0,
       };
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (err && typeof err === 'object' && 'status' in err && Number((err as { status?: number }).status) === 429) {
+        const isPerDay = /PerDay|requests per day|tokens per day/i.test(rawMsg);
+        const delayMatch = rawMsg.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+        const retryMs = delayMatch ? Number(delayMatch[1]) * 1000 : undefined;
+        const enriched = `${isPerDay ? '429 RPD_EXHAUSTED' : '429'} ${retryMs ? `RETRY_AFTER_MS=${retryMs} ` : ''}${rawMsg}`;
+        log.warn('Gemini generation rate-limited', {
+          model: req.model,
+          isPerDay,
+          retryMs,
+          latencyMs: Date.now() - started,
+        });
+        throw new Error(enriched);
+      }
       log.warn('Gemini generation call failed', {
         model: req.model,
         latencyMs: Date.now() - started,
@@ -207,6 +230,8 @@ export class GroqAiProvider implements AiProvider {
         payload.include_reasoning = false;
       }
 
+      const timeoutSig = AbortSignal.timeout(req.timeoutMs);
+      const signal = req.signal ? AbortSignal.any([timeoutSig, req.signal]) : timeoutSig;
       const res = await fetch(this.endpoint, {
         method: 'POST',
         headers: {
@@ -214,7 +239,7 @@ export class GroqAiProvider implements AiProvider {
           Authorization: `Bearer ${this.apiKey}`,
         },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(req.timeoutMs),
+        signal,
       });
 
       if (!res.ok) {
@@ -263,7 +288,7 @@ export class GroqAiProvider implements AiProvider {
       };
     } catch (err) {
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new Error(`504 DEADLINE_EXCEEDED Groq timeout after ${req.timeoutMs}ms on ${req.model}`);
+        throw new Error(`504 DEADLINE_EXCEEDED Groq timeout/abort after ${req.timeoutMs}ms on ${req.model}`);
       }
       log.warn('Groq call failed', { model: req.model, err });
       throw err;
@@ -271,14 +296,147 @@ export class GroqAiProvider implements AiProvider {
   }
 }
 
+export class OpenRouterAiProvider implements AiProvider {
+  readonly name = 'openrouter';
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly appBaseUrl = 'https://krikbuzz-live-0dki.onrender.com',
+    private readonly endpoint = 'https://openrouter.ai/api/v1/chat/completions'
+  ) {}
+
+  async generateText(req: AiGenerationRequest): Promise<AiGenerationResult> {
+    const started = Date.now();
+    try {
+      const payload: Record<string, unknown> = {
+        model: req.model,
+        messages: [
+          { role: 'system', content: req.systemInstruction },
+          { role: 'user', content: req.prompt },
+        ],
+        max_tokens: Math.max(180, req.maxOutputTokens),
+        temperature: req.temperature ?? 0.35,
+        // Disable hidden chain-of-thought so free Nemotron/reasoning models emit commentary cleanly in message.content
+        reasoning: { enabled: false },
+      };
+
+      const timeoutSig = AbortSignal.timeout(req.timeoutMs);
+      const signal = req.signal ? AbortSignal.any([timeoutSig, req.signal]) : timeoutSig;
+      const res = await fetch(this.endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
+          'HTTP-Referer': this.appBaseUrl,
+          'X-Title': 'Krikbuzz Live',
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
+
+      const remHeader = res.headers.get('x-ratelimit-remaining');
+      const resetHeader = res.headers.get('x-ratelimit-reset');
+
+      if (!res.ok) {
+        const rawErr = await res.text().catch(() => '');
+        const detail = rawErr.replace(/\s+/g, ' ').slice(0, 260);
+        if (res.status === 429 || res.status === 402) {
+          const isDaily =
+            remHeader === '0' ||
+            /free-models-per-day|per day|\bRPD\b|daily limit/i.test(detail);
+          let retryMsTag = '';
+          if (resetHeader && Number.isFinite(Number(resetHeader))) {
+            const deltaMs = Number(resetHeader) > 1e12
+              ? Number(resetHeader) - Date.now()
+              : Number(resetHeader) * 1000 - Date.now();
+            if (deltaMs > 1000 && deltaMs < 180_000) {
+              retryMsTag = ` RETRY_AFTER_MS=${Math.ceil(deltaMs)}`;
+            }
+          }
+          throw new Error(
+            `429 ${isDaily ? 'RPD_EXHAUSTED ' : ''}OpenRouter quota/rate limit on ${req.model}${retryMsTag}: ${detail}`
+          );
+        }
+        if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 500) {
+          throw new Error(`${res.status} UNAVAILABLE OpenRouter upstream on ${req.model}: ${detail}`);
+        }
+        throw new Error(`OpenRouter HTTP ${res.status} on ${req.model}: ${detail}`);
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+        };
+      };
+
+      const rawText = (data.choices?.[0]?.message?.content ?? '').trim();
+      const text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!text) {
+        throw new Error(`Empty response from OpenRouter model ${req.model}`);
+      }
+
+      const inputTokens = data.usage?.prompt_tokens ?? 0;
+      const outputTokens = data.usage?.completion_tokens ?? 0;
+      const totalTokens = data.usage?.total_tokens ?? inputTokens + outputTokens;
+
+      return {
+        text,
+        model: req.model,
+        latencyMs: Date.now() - started,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+      };
+    } catch (err) {
+      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw new Error(`504 DEADLINE_EXCEEDED OpenRouter timeout/abort after ${req.timeoutMs}ms on ${req.model}`);
+      }
+      log.warn('OpenRouter call failed', { model: req.model, err });
+      throw err;
+    }
+  }
+}
+
+export async function fetchOpenRouterKeyQuota(
+  apiKey: string
+): Promise<{ limit: number; used: number; remaining: number; isFreeTier: boolean } | null> {
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: {
+        is_free_tier?: boolean;
+        free_model_daily_requests?: { limit?: number; used?: number; remaining?: number };
+      };
+    };
+    const daily = json.data?.free_model_daily_requests;
+    if (!daily || typeof daily.limit !== 'number') return null;
+    return {
+      limit: daily.limit,
+      used: daily.used ?? 0,
+      remaining: daily.remaining ?? Math.max(0, daily.limit - (daily.used ?? 0)),
+      isFreeTier: Boolean(json.data?.is_free_tier ?? true),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createAiProvider(
-  mode: 'gemini' | 'groq' | 'mock' | 'disabled',
-  apiKeyOrKeys?: string | { geminiApiKey?: string; groqApiKey?: string }
+  mode: 'gemini' | 'groq' | 'openrouter' | 'mock' | 'disabled',
+  apiKeyOrKeys?: string | { geminiApiKey?: string; groqApiKey?: string; openRouterApiKey?: string }
 ): AiProvider | null {
   if (mode === 'disabled') return null;
   if (mode === 'mock') return new MockAiProvider();
   const geminiKey = typeof apiKeyOrKeys === 'string' ? apiKeyOrKeys : apiKeyOrKeys?.geminiApiKey;
   const groqKey = typeof apiKeyOrKeys === 'string' ? undefined : apiKeyOrKeys?.groqApiKey;
+  const openRouterKey = typeof apiKeyOrKeys === 'string' ? undefined : apiKeyOrKeys?.openRouterApiKey;
 
   if (mode === 'groq') {
     if (!groqKey) {
@@ -286,6 +444,14 @@ export function createAiProvider(
       return null;
     }
     return new GroqAiProvider(groqKey);
+  }
+
+  if (mode === 'openrouter') {
+    if (!openRouterKey) {
+      log.info('OPENROUTER_API_KEY not set; OpenRouter failover provider inactive');
+      return null;
+    }
+    return new OpenRouterAiProvider(openRouterKey);
   }
 
   if (!geminiKey) {
@@ -296,22 +462,29 @@ export function createAiProvider(
 }
 
 export interface CommentaryChainEnv {
-  AI_COMMENTARY_PROVIDER: 'gemini' | 'groq' | 'mock' | 'disabled';
+  AI_COMMENTARY_PROVIDER: 'gemini' | 'groq' | 'openrouter' | 'mock' | 'disabled';
   commentaryModelList: string[];
   AI_COMMENTARY_RPM: number;
   AI_COMMENTARY_TIMEOUT_MS: number;
   groqModelList: string[];
   AI_GROQ_RPM: number;
   AI_GROQ_TIMEOUT_MS: number;
+  openRouterModelList?: string[];
+  AI_OPENROUTER_RPM?: number;
+  AI_OPENROUTER_TIMEOUT_MS?: number;
+  AI_OPENROUTER_DAILY_LIMIT?: number;
+  APP_BASE_URL?: string;
   flashCommentaryModelList?: string[];
   AI_FLASH_COMMENTARY_RPM?: number;
   AI_FLASH_COMMENTARY_TIMEOUT_MS?: number;
   AI_GROQ_COMMENTARY_DAILY_PER_MODEL?: number;
-  AI_FLASH_COMMENTARY_DAILY_PER_MODEL?: number;
+  AI_FLASH_LITE_DAILY?: number;
+  AI_FLASH_PREVIEW_DAILY?: number;
   AI_MODERATION_MODEL?: string;
   AI_ASK_MODEL?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
 }
 
 export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[] {
@@ -321,7 +494,8 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
 
   const specs: ModelQuotaSpec[] = [];
   if (env.GEMINI_API_KEY) {
-    for (const model of env.commentaryModelList) {
+    const safeGemma = env.commentaryModelList.filter((m) => m !== 'gemma-4-31b-it');
+    for (const model of safeGemma.length > 0 ? safeGemma : ['gemma-4-26b-a4b-it']) {
       specs.push({
         provider: 'gemini',
         model,
@@ -333,7 +507,7 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
   }
 
   if (env.GROQ_API_KEY) {
-    const groqDailyCap = env.AI_GROQ_COMMENTARY_DAILY_PER_MODEL ?? 90;
+    const groqDailyCap = env.AI_GROQ_COMMENTARY_DAILY_PER_MODEL ?? 80;
     for (const model of env.groqModelList) {
       specs.push({
         provider: 'groq',
@@ -347,20 +521,45 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
     }
   }
 
+  if (env.OPENROUTER_API_KEY) {
+    // OpenRouter free accounts share 50 RPD across all :free models -> enforce account-wide shared cap (default 40/day)
+    const orDailyCap = env.AI_OPENROUTER_DAILY_LIMIT ?? 40;
+    const orHourCap = Math.max(2, Math.ceil(orDailyCap / 16));
+    for (const model of env.openRouterModelList ?? []) {
+      specs.push({
+        provider: 'openrouter',
+        model,
+        dailyLimit: orDailyCap,
+        sharedProviderDailyCap: orDailyCap,
+        sharedProviderHourlyCap: orHourCap,
+        pacingMode: 'utc_day_cumulative',
+        hourlyCap: orHourCap,
+        minDailyBuffer: Math.min(4, orDailyCap),
+        allowedPriorities: 'high_only',
+        allowRoutineSurplus: false,
+      });
+    }
+  }
+
   if (env.GEMINI_API_KEY) {
     const reservedAskMod = new Set([env.AI_MODERATION_MODEL, env.AI_ASK_MODEL].filter(Boolean));
-    const flashDailyCap = env.AI_FLASH_COMMENTARY_DAILY_PER_MODEL ?? 60;
     for (const model of env.flashCommentaryModelList ?? []) {
-      // Hard safeguard: never allow commentary to consume dedicated Moderation/Ask reserve model
-      if (reservedAskMod.has(model)) continue;
+      // Hard safeguard: never allow commentary to consume dedicated Moderation/Ask reserve or duplicate alias
+      if (reservedAskMod.has(model) || model === 'gemini-flash-lite-latest') continue;
+      // Reserve Flash pool strictly for High-Impact Key Moments so routine deliveries never steal its RPM/RPD
+      const isPreview = model.includes('preview');
+      const flashDailyCap = isPreview
+        ? env.AI_FLASH_PREVIEW_DAILY ?? 16
+        : env.AI_FLASH_LITE_DAILY ?? 400;
       specs.push({
         provider: 'gemini-flash',
         model,
         dailyLimit: flashDailyCap,
         pacingMode: 'utc_day_cumulative',
-        hourlyCap: Math.max(3, Math.ceil(flashDailyCap / 10)),
-        minDailyBuffer: Math.min(6, flashDailyCap),
+        hourlyCap: Math.max(4, Math.ceil(flashDailyCap / 16)),
+        minDailyBuffer: Math.min(10, flashDailyCap),
         allowedPriorities: 'high_only',
+        allowRoutineSurplus: false,
       });
     }
   }
@@ -395,13 +594,15 @@ export function buildCommentaryProviderEntries(
 
   const reservedModels = new Set([env.AI_MODERATION_MODEL, env.AI_ASK_MODEL].filter(Boolean));
   const safeFlashModels = (env.flashCommentaryModelList ?? []).filter(
-    (m) => !reservedModels.has(m)
+    (m) => !reservedModels.has(m) && m !== 'gemini-flash-lite-latest'
   );
+  const safeGemmaModels = env.commentaryModelList.filter((m) => m !== 'gemma-4-31b-it');
+  const resolvedGemmaModels = safeGemmaModels.length > 0 ? safeGemmaModels : ['gemma-4-26b-a4b-it'];
 
   const geminiEntry = env.GEMINI_API_KEY
     ? {
         provider: new GeminiAiProvider(env.GEMINI_API_KEY),
-        models: env.commentaryModelList,
+        models: resolvedGemmaModels,
         maxRpm: env.AI_COMMENTARY_RPM,
         timeoutMs: env.AI_COMMENTARY_TIMEOUT_MS,
         spreadLoadEvenly: false,
@@ -418,13 +619,24 @@ export function buildCommentaryProviderEntries(
       }
     : null;
 
+  const openRouterEntry =
+    env.OPENROUTER_API_KEY && (env.openRouterModelList?.length ?? 0) > 0
+      ? {
+          provider: new OpenRouterAiProvider(env.OPENROUTER_API_KEY, env.APP_BASE_URL),
+          models: env.openRouterModelList!,
+          maxRpm: env.AI_OPENROUTER_RPM ?? 18,
+          timeoutMs: env.AI_OPENROUTER_TIMEOUT_MS ?? 8000,
+          spreadLoadEvenly: true,
+        }
+      : null;
+
   const flashOverflowEntry =
     env.GEMINI_API_KEY && safeFlashModels.length > 0
       ? {
           provider: new GeminiAiProvider(env.GEMINI_API_KEY),
           providerNameOverride: 'gemini-flash',
           models: safeFlashModels,
-          maxRpm: env.AI_FLASH_COMMENTARY_RPM ?? 12,
+          maxRpm: env.AI_FLASH_COMMENTARY_RPM ?? 14,
           timeoutMs: env.AI_FLASH_COMMENTARY_TIMEOUT_MS ?? 9000,
           spreadLoadEvenly: true,
         }
@@ -446,13 +658,19 @@ export function buildCommentaryProviderEntries(
     : null;
 
   if (!groqEntry) {
-    log.info('GROQ_API_KEY not set; commentary running without Groq failover');
+    log.info('GROQ_API_KEY not set; commentary running without Groq pool');
+  }
+  if (!openRouterEntry) {
+    log.info('OPENROUTER_API_KEY not set; commentary running without OpenRouter pool');
   }
 
+  // Pool order: Gemma 26B -> Flash pool -> Groq pool -> OpenRouter :free pool (or explicit override)
   const ordered =
     env.AI_COMMENTARY_PROVIDER === 'groq'
-      ? [groqEntry, geminiEntry, normalizedFlashEntry]
-      : [geminiEntry, groqEntry, normalizedFlashEntry];
+      ? [groqEntry, openRouterEntry, geminiEntry, normalizedFlashEntry]
+      : env.AI_COMMENTARY_PROVIDER === 'openrouter'
+        ? [openRouterEntry, geminiEntry, normalizedFlashEntry, groqEntry]
+        : [geminiEntry, normalizedFlashEntry, groqEntry, openRouterEntry];
 
   return ordered.filter(
     (entry): entry is NonNullable<typeof entry> => entry !== null

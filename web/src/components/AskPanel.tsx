@@ -260,7 +260,7 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
             style={{
               padding: 14,
               borderRadius: 10,
-              background: 'var(--bg-void)',
+              background: 'var(--surface-raised)',
               border: '1px solid var(--border-hairline)',
             }}
           >

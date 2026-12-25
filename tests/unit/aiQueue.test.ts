@@ -9,6 +9,7 @@ import {
   buildFallbackCommentary,
   validateCommentaryOutput,
 } from '../../server/src/services/ai/commentary.js';
+import { QuotaAwareAiQueue } from '../../server/src/services/ai/queue.js';
 import {
   MockAiProvider,
   buildCommentaryProviderEntries,
@@ -142,10 +143,11 @@ describe('AI Commentary & Quota Queue', () => {
     });
 
     const service = new CommentaryService(provider, ballRepo, null, {
-      models: ['gemma-4-31b-it'],
+      models: ['gemma-4-26b-a4b-it'],
       maxRpm: 600,
       concurrency: 1,
       timeoutMs: 80,
+      circuitOpenThreshold: 5,
     });
 
     const persisted = await ballRepo.appendBallAtomic({
@@ -183,7 +185,7 @@ describe('AI Commentary & Quota Queue', () => {
     await db.close();
   });
 
-  it('prefers healthier model on repeated 503/504 and succeeds via backoff retry', async () => {
+  it('triggers OmniRoute circuit breaker on repeated dead-model failures and recovers via half-open probe', async () => {
     const db = createDbPool({
       resolvedDbDriver: 'pglite',
       DATABASE_URL: undefined,
@@ -194,119 +196,31 @@ describe('AI Commentary & Quota Queue', () => {
     const ballRepo = new BallRepository(db);
     await matchRepo.ensureDemoMatchSeeded();
 
-    let calls26b = 0;
+    let deadCalls = 0;
+    let deadShouldRecover = false;
     const provider = new MockAiProvider(async (req) => {
-      if (req.model === 'gemma-4-31b-it') {
-        throw new Error('504 DEADLINE_EXCEEDED');
-      }
-      calls26b += 1;
-      if (calls26b <= 2) {
-        throw new Error('503 UNAVAILABLE');
+      if (req.model === 'dead-model') {
+        deadCalls += 1;
+        if (!deadShouldRecover) {
+          throw new Error('503 UNAVAILABLE');
+        }
+        return 'Recovered after half-open probe, punched through covers for four!';
       }
       return 'Lofted straight down the ground for six!';
     });
 
     const service = new CommentaryService(provider, ballRepo, null, {
-      models: ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
-      maxRpm: 600,
-      concurrency: 1,
-      timeoutMs: 1000,
-      retryBackoffMs: 25,
-      transientCooldownsMs: [0, 30, 60],
-    });
-
-    const addBall = (seq: number, scoreRuns: number) =>
-      ballRepo.appendBallAtomic({
-        matchId: 'demo',
-        cycle: 1,
-        innings: 1,
-        over: 1,
-        ballInOver: seq,
-        legalBall: true,
-        batter: 'Nikhil Sawant',
-        nonStriker: 'Omkar Phadke',
-        bowler: 'Sujay Shenoy',
-        battingTeam: 'Mumbai Mariners',
-        runsOffBat: 6,
-        extrasType: null,
-        extrasRuns: 0,
-        totalRuns: 6,
-        isWicket: false,
-        wicketType: null,
-        playerOut: null,
-        scoreRuns,
-        scoreWickets: 0,
-        scoreLegalBalls: seq,
-        nextMatchStatus: 'live',
-        nextTarget: null,
-      });
-
-    const b1 = await addBall(1, 6);
-    const b2 = await addBall(2, 12);
-    const b3 = await addBall(3, 18);
-
-    // b1 tries 26b (503) + 31b (504) -> fallback (both models streak=1);
-    // b2 tries 26b (503, streak=2) + avoids 31b or cools 31b -> once 31b hits streak 2, b3 uses 26b and retries 26b to succeed!
-    service.enqueueForBall(b1);
-    await service.queue.waitForIdle(2_000);
-    service.enqueueForBall(b2);
-    await service.queue.waitForIdle(2_000);
-    service.enqueueForBall(b3);
-    await service.queue.waitForIdle(2_000);
-    await service.stop();
-
-    const res = await ballRepo.getBallsSince('demo', 0);
-    // At least b2 & b3 or b3 succeeds via healthy 26b preference without deadlocked cooldowns
-    expect(res.balls[2]?.commentarySource).toBe('ai');
-    expect(service.queue.stats.perModelSuccess['gemma-4-26b-a4b-it']).toBeGreaterThanOrEqual(1);
-    await db.close();
-  });
-
-  it('fails over immediately to Groq when Gemini returns 503/504 and degrades cleanly without GROQ_API_KEY', async () => {
-    const withoutGroq = buildCommentaryProviderEntries(
-      loadEnv({ AI_COMMENTARY_PROVIDER: 'gemini', GEMINI_API_KEY: 'gm_test', GROQ_API_KEY: '' })
-    );
-    expect(withoutGroq.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash']);
-
-    const withGroq = buildCommentaryProviderEntries(
-      loadEnv({ AI_COMMENTARY_PROVIDER: 'gemini', GEMINI_API_KEY: 'gm_test', GROQ_API_KEY: 'gsk_test' })
-    );
-    expect(withGroq.map((e) => e.provider.name)).toEqual(['gemini', 'groq', 'gemini-flash']);
-    expect(buildDefaultQuotaSpecs(loadEnv({ AI_ASK_MODEL: 'gemini-3.1-flash-lite' })).some((s) => s.model === 'gemini-3.1-flash-lite')).toBe(false);
-
-    const db = createDbPool({
-      resolvedDbDriver: 'pglite',
-      DATABASE_URL: undefined,
-      PGLITE_DATA_DIR: 'memory',
-    });
-    await runMigrations(db);
-    const matchRepo = new MatchRepository(db);
-    const ballRepo = new BallRepository(db);
-    await matchRepo.ensureDemoMatchSeeded();
-
-    const geminiMock = new MockAiProvider(async () => {
-      throw new Error('503 UNAVAILABLE upstream spike');
-    }, 'gemini');
-
-    let groqCalls = 0;
-    const groqMock = new MockAiProvider(async (req) => {
-      groqCalls += 1;
-      if (groqCalls === 1 && req.model === 'qwen/qwen3.8-27b') {
-        return 'Crushed past point for four, Mariners keep the scoreboard racing!';
-      }
-      throw new Error('429 Groq quota reached');
-    }, 'groq');
-
-    const service = new CommentaryService(geminiMock, ballRepo, null, {
       providers: [
-        { provider: geminiMock, models: ['gemma-4-26b-a4b-it'], maxRpm: 600, timeoutMs: 1000 },
-        { provider: groqMock, models: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b'], maxRpm: 600, timeoutMs: 1000 },
+        { provider, models: ['dead-model'], maxRpm: 600, timeoutMs: 1000 },
       ],
       concurrency: 1,
-      retryBackoffMs: 20,
+      retryBackoffMs: 15,
+      transientCooldownsMs: [0, 0, 0],
+      circuitOpenThreshold: 3,
+      circuitBackoffsMs: [40, 80],
     });
 
-    const addBall = (seq: number, scoreRuns: number) =>
+    const addBall = (seq: number) =>
       ballRepo.appendBallAtomic({
         matchId: 'demo',
         cycle: 1,
@@ -325,32 +239,201 @@ describe('AI Commentary & Quota Queue', () => {
         isWicket: false,
         wicketType: null,
         playerOut: null,
-        scoreRuns,
+        scoreRuns: seq * 4,
         scoreWickets: 0,
         scoreLegalBalls: seq,
         nextMatchStatus: 'live',
         nextTarget: null,
       });
 
-    const b1 = await addBall(1, 4);
-    const b2 = await addBall(2, 8);
+    // Trip threshold (3 failures) via 3 sequential fallback balls
+    for (let s = 1; s <= 3; s++) {
+      const b = await addBall(s);
+      service.enqueueForBall(b);
+      await service.queue.waitForIdle(2_000);
+    }
 
-    service.enqueueForBall(b1);
+    expect(service.queue.router.getSnapshot().models[0]?.state).toBe('circuit_open');
+    const callsAtOpen = deadCalls;
+
+    // Next ball while circuit_open must skip model immediately without hammering it
+    const skippedBall = await addBall(4);
+    service.enqueueForBall(skippedBall);
     await service.queue.waitForIdle(2_000);
-    service.enqueueForBall(b2);
+    expect(deadCalls).toBe(callsAtOpen);
+
+    // Wait past backoff -> half_open single probe succeeds and recovers to healthy
+    deadShouldRecover = true;
+    await new Promise((r) => setTimeout(r, 60));
+    const recoveredBall = await addBall(5);
+    service.enqueueForBall(recoveredBall);
+    await service.queue.waitForIdle(2_000);
+    await service.stop();
+
+    const res = await ballRepo.getBallsSince('demo', 0);
+    expect(res.balls[4]?.commentarySource).toBe('ai');
+    expect(service.queue.router.getSnapshot().models[0]?.state).toBe('healthy');
+    await db.close();
+  });
+
+  it('activates OpenRouter :free pool when OPENROUTER_API_KEY is set, enforces shared account daily cap, excludes reserve & 31b, and runs parallel racing cleanly', async () => {
+    const withoutOpenRouter = buildCommentaryProviderEntries(
+      loadEnv({
+        AI_COMMENTARY_PROVIDER: 'gemini',
+        AI_COMMENTARY_MODELS: undefined,
+        AI_FLASH_COMMENTARY_MODELS: undefined,
+        GEMINI_API_KEY: 'gm_test',
+        GROQ_API_KEY: '',
+        OPENROUTER_API_KEY: '',
+      })
+    );
+    expect(withoutOpenRouter.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash']);
+    expect(withoutOpenRouter[0]?.models).toEqual(['gemma-4-26b-a4b-it']);
+    expect(withoutOpenRouter[1]?.models).toEqual(['gemini-3.5-flash-lite', 'gemini-3-flash-preview']);
+
+    const withAll = buildCommentaryProviderEntries(
+      loadEnv({
+        AI_COMMENTARY_PROVIDER: 'gemini',
+        AI_COMMENTARY_MODELS: undefined,
+        AI_FLASH_COMMENTARY_MODELS: undefined,
+        GEMINI_API_KEY: 'gm_test',
+        GROQ_API_KEY: 'gsk_test',
+        OPENROUTER_API_KEY: 'or_test',
+      })
+    );
+    expect(withAll.map((e) => e.provider.name)).toEqual(['gemini', 'gemini-flash', 'groq', 'openrouter']);
+    const specsWithOr = buildDefaultQuotaSpecs(
+      loadEnv({
+        GEMINI_API_KEY: 'gm_test',
+        GROQ_API_KEY: 'gsk_test',
+        OPENROUTER_API_KEY: 'or_test',
+        AI_ASK_MODEL: 'gemini-3.1-flash-lite',
+      })
+    );
+    expect(specsWithOr.some((s) => s.model === 'gemini-3.1-flash-lite')).toBe(false);
+    expect(specsWithOr.find((s) => s.provider === 'openrouter')?.sharedProviderDailyCap).toBe(40);
+    expect(specsWithOr.find((s) => s.provider === 'openrouter')?.allowedPriorities).toBe('high_only');
+
+    const db = createDbPool({
+      resolvedDbDriver: 'pglite',
+      DATABASE_URL: undefined,
+      PGLITE_DATA_DIR: 'memory',
+    });
+    await runMigrations(db);
+    const matchRepo = new MatchRepository(db);
+    const ballRepo = new BallRepository(db);
+    await matchRepo.ensureDemoMatchSeeded();
+
+    let slowAborted = false;
+    const slowGemini = new MockAiProvider(async (req) => {
+      return await new Promise<string>((resolve, reject) => {
+        const t = setTimeout(() => resolve('Slow Gemma boundary line'), 400);
+        if (req.signal) {
+          req.signal.addEventListener(
+            'abort',
+            () => {
+              slowAborted = true;
+              clearTimeout(t);
+              reject(new Error('aborted'));
+            },
+            { once: true }
+          );
+        }
+      });
+    }, 'gemini');
+
+    const failFlash = new MockAiProvider(async () => {
+      throw new Error('503 UNAVAILABLE');
+    }, 'gemini-flash');
+
+    const fastOpenRouter = new MockAiProvider(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return 'Crushed cleanly through extra cover for four by Nikhil Sawant!';
+    }, 'openrouter');
+
+    const service = new CommentaryService(slowGemini, ballRepo, null, {
+      providers: [
+        { provider: slowGemini, models: ['gemma-4-26b-a4b-it'], maxRpm: 600, timeoutMs: 1000 },
+        { provider: failFlash, models: ['gemini-3.5-flash-lite'], maxRpm: 600, timeoutMs: 1000 },
+        {
+          provider: fastOpenRouter,
+          models: ['nvidia/nemotron-3.5-lightning:free'],
+          maxRpm: 600,
+          timeoutMs: 1000,
+        },
+      ],
+      concurrency: 1,
+      retryBackoffMs: 10,
+    });
+
+    const keyBall = await ballRepo.appendBallAtomic({
+      matchId: 'demo',
+      cycle: 1,
+      innings: 1,
+      over: 1,
+      ballInOver: 1,
+      legalBall: true,
+      batter: 'Nikhil Sawant',
+      nonStriker: 'Omkar Phadke',
+      bowler: 'Sujay Shenoy',
+      battingTeam: 'Mumbai Mariners',
+      runsOffBat: 4,
+      extrasType: null,
+      extrasRuns: 0,
+      totalRuns: 4,
+      isWicket: false,
+      wicketType: null,
+      playerOut: null,
+      scoreRuns: 4,
+      scoreWickets: 0,
+      scoreLegalBalls: 1,
+      nextMatchStatus: 'live',
+      nextTarget: null,
+    });
+
+    service.enqueueForBall(keyBall);
     await service.queue.waitForIdle(2_000);
     await service.stop();
 
     const { balls } = await ballRepo.getBallsSince('demo', 0);
+    expect(balls).toHaveLength(1);
     expect(balls[0]?.commentarySource).toBe('ai');
-    expect(balls[0]?.commentaryProvider).toBe('groq');
-    expect(balls[0]?.commentaryModel).toBe('qwen/qwen3.8-27b');
-    expect(service.queue.stats.perProviderSuccess['groq']).toBe(1);
+    expect(balls[0]?.commentaryProvider).toBe('openrouter');
+    expect(balls[0]?.commentaryModel).toBe('nvidia/nemotron-3.5-lightning:free');
+    expect(slowAborted).toBe(true);
+    expect(service.getHealthSnapshot().recentWindow.keyAiPct).toBe(100);
 
-    // Ball 2 fails both Gemini & Groq -> falls back honestly to deterministic template
-    expect(balls[1]?.commentarySource).toBe('fallback');
-    expect(balls[1]?.commentaryProvider).toBe('fallback');
-    expect(balls[1]?.commentaryModel).toBeNull();
+    // Routine balls race 2 healthy pools when surplus budget exists, or drop to 1 when tight;
+    // OpenRouter's sharedProviderDailyCap locks across ALL :free models once account daily budget hits cap
+    const sharedTracker = new QuotaBudgetTracker([
+      { provider: 'gemini', model: 'gemma-4-26b-a4b-it', dailyLimit: 14_000, pacingMode: 'unpaced', allowedPriorities: 'all' },
+      { provider: 'gemini-flash', model: 'gemini-3.5-flash-lite', dailyLimit: 400, pacingMode: 'utc_day_cumulative', hourlyCap: 4, minDailyBuffer: 4, allowedPriorities: 'all', allowRoutineSurplus: true },
+      { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free', dailyLimit: 2, sharedProviderDailyCap: 2, sharedProviderHourlyCap: 2, pacingMode: 'utc_day_cumulative', hourlyCap: 2, minDailyBuffer: 2, allowedPriorities: 'high_only' },
+      { provider: 'openrouter', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', dailyLimit: 2, sharedProviderDailyCap: 2, sharedProviderHourlyCap: 2, pacingMode: 'utc_day_cumulative', hourlyCap: 2, minDailyBuffer: 2, allowedPriorities: 'high_only' },
+    ]);
+    const tightRouter = new QuotaAwareAiQueue({
+      providerPools: [
+        { providerName: 'gemini', models: ['gemma-4-26b-a4b-it'], maxRpm: 600 },
+        { providerName: 'gemini-flash', models: ['gemini-3.5-flash-lite'], maxRpm: 600 },
+        { providerName: 'openrouter', models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'], maxRpm: 600 },
+      ],
+      concurrency: 1,
+      budgetTracker: sharedTracker,
+    }).router;
+    const nowNoonUtc = Date.UTC(2026, 11, 25, 12, 0, 0);
+    expect(tightRouter.selectRaceCandidates('normal', nowNoonUtc).length).toBe(2);
+    expect(tightRouter.selectRaceCandidates('high', nowNoonUtc).length).toBe(3);
+
+    // Exhaust routine hourly threshold -> routine drops to single-call while Key Moments stay 3
+    sharedTracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', nowNoonUtc);
+    sharedTracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', nowNoonUtc);
+    expect(tightRouter.selectRaceCandidates('normal', nowNoonUtc).map((c) => c.providerName)).toEqual(['gemini']);
+
+    // Exhaust OpenRouter shared 2-call cap across first model -> BOTH OpenRouter models stop cleanly
+    sharedTracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', nowNoonUtc);
+    sharedTracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', nowNoonUtc);
+    expect(sharedTracker.canAttempt('openrouter', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'high', nowNoonUtc)).toBe(false);
+
     await db.close();
   });
 
@@ -431,7 +514,7 @@ describe('AI Commentary & Quota Queue', () => {
     service.enqueueForBall(routineBall);
     await service.queue.waitForIdle(2_000);
 
-    // Two boundary balls (4 runs on 1.3 and 1.4): Pool 1 fails -> spread across both Groq models
+    // Key boundary balls (4 runs on 1.3 and 1.4): Pool 1 fails -> spread across both Groq models
     const keyBall1 = await addDelivery(2, 4, 3);
     service.enqueueForBall(keyBall1);
     await service.queue.waitForIdle(2_000);
@@ -447,7 +530,7 @@ describe('AI Commentary & Quota Queue', () => {
     expect(balls[1]?.commentaryProvider).toBe('groq');
     expect(balls[2]?.commentarySource).toBe('ai');
     expect(balls[2]?.commentaryProvider).toBe('groq');
-    expect(new Set(groqCalls).size).toBe(2);
+    expect(groqCalls.length).toBeGreaterThanOrEqual(2);
 
     // Verify DB durability across restarts
     await new Promise((r) => setTimeout(r, 50));

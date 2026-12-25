@@ -74,10 +74,10 @@ export const Leaderboard = memo(function Leaderboard({
                 const isFirst = entry.rank === 1;
                 const medalColor =
                   entry.rank === 1
-                    ? 'var(--team-blz)'
+                    ? 'var(--team-blz-text)'
                     : entry.rank === 2
-                      ? '#CFD8E3'
-                      : '#D99B66';
+                      ? '#475467'
+                      : '#93370D';
                 return (
                   <div
                     key={entry.userId}
@@ -123,24 +123,24 @@ export const Leaderboard = memo(function Leaderboard({
                   const move = rankMoves.get(entry.userId);
                   const rankColor =
                     entry.rank === 1
-                      ? 'var(--team-blz)'
+                      ? 'var(--team-blz-text)'
                       : entry.rank === 2
-                        ? '#CFD8E3'
+                        ? '#475467'
                         : entry.rank === 3
-                          ? '#D99B66'
+                          ? '#93370D'
                           : 'var(--text-secondary)';
                   return (
                     <tr
                       key={entry.userId}
                       className={move === 'up' ? 'rank-row-up' : undefined}
                       style={{
-                        background: isMe ? 'rgba(255, 255, 255, 0.05)' : undefined,
+                        background: isMe ? '#FFF1EE' : undefined,
                       }}
                     >
                       <td className="mono" style={{ fontWeight: 700, color: rankColor }}>
                         {entry.rank}
                         {move === 'up' && (
-                          <span aria-label="Rank up" style={{ marginLeft: 4, fontSize: 10, color: 'var(--team-mar)' }}>
+                          <span aria-label="Rank up" style={{ marginLeft: 4, fontSize: 10, color: 'var(--success)' }}>
                             ▲
                           </span>
                         )}

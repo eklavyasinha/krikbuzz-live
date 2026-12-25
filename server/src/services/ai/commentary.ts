@@ -87,6 +87,8 @@ export interface CommentaryServiceOptions {
   concurrency: number;
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
+  circuitOpenThreshold?: number;
+  circuitBackoffsMs?: number[];
   providers?: CommentaryProviderEntry[];
   budgetTracker?: QuotaBudgetTracker;
   getLatestSeq?: (matchId: string) => number;
@@ -95,7 +97,13 @@ export interface CommentaryServiceOptions {
 export class CommentaryService {
   readonly queue: QuotaAwareAiQueue;
   private readonly providersByName = new Map<string, CommentaryProviderEntry>();
-  private readonly recentOutcomes: Array<{ seq: number; source: 'ai' | 'fallback'; provider: string | null }> = [];
+  private readonly recentOutcomes: Array<{
+    seq: number;
+    source: 'ai' | 'fallback';
+    priority: 'high' | 'normal';
+    provider: string | null;
+    latencyMs: number | null;
+  }> = [];
 
   constructor(
     provider: AiProvider | null,
@@ -113,9 +121,9 @@ export class CommentaryService {
                 models:
                   options.models && options.models.length > 0
                     ? options.models
-                    : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
+                    : ['gemma-4-26b-a4b-it'],
                 maxRpm: options.maxRpm ?? 28,
-                timeoutMs: options.timeoutMs ?? 12_000,
+                timeoutMs: options.timeoutMs ?? 10_000,
               },
             ]
           : [];
@@ -134,6 +142,8 @@ export class CommentaryService {
       concurrency: options.concurrency,
       retryBackoffMs: options.retryBackoffMs,
       transientCooldownsMs: options.transientCooldownsMs,
+      circuitOpenThreshold: options.circuitOpenThreshold,
+      circuitBackoffsMs: options.circuitBackoffsMs,
       budgetTracker: options.budgetTracker,
     });
   }
@@ -143,13 +153,12 @@ export class CommentaryService {
   }
 
   enqueueForBall(ball: BallEvent): void {
+    const priority = classifyBallPriority(ball);
     if (this.providersByName.size === 0) {
       // No AI provider configured: persist grounded deterministic template immediately
-      void this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback', 'fallback', null);
+      void this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback', 'fallback', null, priority, null);
       return;
     }
-
-    const priority = classifyBallPriority(ball);
 
     this.queue.enqueue({
       id: `${ball.matchId}:${ball.seq}`,
@@ -159,7 +168,7 @@ export class CommentaryService {
         // Drop AI generation if ball is > 12 balls (> 2 overs) behind live edge
         return this.options.getLatestSeq(ball.matchId) - ball.seq > 12;
       },
-      run: async (model, providerName) => {
+      run: async (model, providerName, signal) => {
         const entry = this.providersByName.get(providerName);
         if (!entry) {
           throw new Error(`Unknown commentary provider: ${providerName}`);
@@ -171,6 +180,7 @@ export class CommentaryService {
           maxOutputTokens: 80,
           temperature: 0.4,
           timeoutMs: entry.timeoutMs,
+          signal,
         });
 
         const validated = validateCommentaryOutput(res.text, ball);
@@ -178,12 +188,25 @@ export class CommentaryService {
           throw new Error('Generated commentary failed factual validation');
         }
 
-        await this.persistAndBroadcast(ball, validated, 'ai', entry.provider.name, res.model);
         return {
+          payload: { text: validated, model: res.model },
           inputTokens: res.inputTokens,
           outputTokens: res.outputTokens,
           latencyMs: res.latencyMs,
+          externalRemainingDaily: res.externalRemainingDaily,
         };
+      },
+      onWin: async ({ providerName, result }) => {
+        const payload = result.payload as { text: string; model: string };
+        await this.persistAndBroadcast(
+          ball,
+          payload.text,
+          'ai',
+          providerName,
+          payload.model,
+          priority,
+          result.latencyMs
+        );
       },
       onFallback: async (reason) => {
         log.debug('Using deterministic fallback commentary', {
@@ -191,7 +214,15 @@ export class CommentaryService {
           seq: ball.seq,
           reason,
         });
-        await this.persistAndBroadcast(ball, buildFallbackCommentary(ball), 'fallback', 'fallback', null);
+        await this.persistAndBroadcast(
+          ball,
+          buildFallbackCommentary(ball),
+          'fallback',
+          'fallback',
+          null,
+          priority,
+          null
+        );
       },
     });
   }
@@ -201,11 +232,13 @@ export class CommentaryService {
     commentary: string,
     source: 'ai' | 'fallback',
     provider: string | null,
-    model: string | null
+    model: string | null,
+    priority: 'high' | 'normal',
+    latencyMs: number | null
   ): Promise<void> {
     try {
-      this.recentOutcomes.push({ seq: ball.seq, source, provider });
-      if (this.recentOutcomes.length > 100) {
+      this.recentOutcomes.push({ seq: ball.seq, source, priority, provider, latencyMs });
+      if (this.recentOutcomes.length > 200) {
         this.recentOutcomes.shift();
       }
       const updated = await this.ballRepo.updateCommentary(
@@ -238,16 +271,35 @@ export class CommentaryService {
 
   getHealthSnapshot() {
     const total = this.recentOutcomes.length;
-    const ai = this.recentOutcomes.filter((o) => o.source === 'ai').length;
+    const aiRows = this.recentOutcomes.filter((o) => o.source === 'ai');
+    const ai = aiRows.length;
     const fallback = total - ai;
+    const keyRows = this.recentOutcomes.filter((o) => o.priority === 'high');
+    const keyAi = keyRows.filter((o) => o.source === 'ai').length;
+    const latVals = aiRows.map((o) => o.latencyMs).filter((v): v is number => v !== null);
+    const avgAiLatencyMs =
+      latVals.length > 0 ? Math.round(latVals.reduce((a, b) => a + b, 0) / latVals.length) : null;
+    const routerSnapshot = this.queue.router.getSnapshot();
+    const s = this.queue.stats;
+
     return {
       recentWindow: {
         total,
         ai,
         fallback,
         aiPct: total > 0 ? Number(((ai / total) * 100).toFixed(1)) : 0,
+        keyTotal: keyRows.length,
+        keyAi,
+        keyAiPct: keyRows.length > 0 ? Number(((keyAi / keyRows.length) * 100).toFixed(1)) : 0,
+        avgAiLatencyMs,
       },
-      budget: this.options.budgetTracker?.getSnapshot() ?? null,
+      racing: {
+        racedBalls: s.racedBalls,
+        parallelCallsDispatched: s.parallelCallsDispatched,
+        avgWinnerLatencyMs: s.completedAi > 0 ? Math.round(s.totalLatencyMs / s.completedAi) : null,
+        avgWallLatencyMs: s.completedAi > 0 ? Math.round(s.totalWallLatencyMs / s.completedAi) : null,
+      },
+      budget: routerSnapshot,
     };
   }
 

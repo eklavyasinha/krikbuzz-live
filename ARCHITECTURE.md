@@ -20,11 +20,12 @@ flowchart LR
     HTTP["Express REST API + Static UI"]
     WSHub["ws Hub (/ws?matchId&since)"]
     Sim["Drift-Corrected 3s Simulator"]
-    AIQ["Quota-Aware Async AI Queue + Budget"]
+    AIQ["OmniRoute Parallel Router + Quota Budget"]
   end
   DB["Supabase Free PostgreSQL (+ ai_daily_usage)"]
-  Gemini["Gemini API (Gemma 4 / Flash Overflow / 3.1 Reserve)"]
-  Groq["Groq API Failover (Qwen 3.8 / GPT-OSS / Allam)"]
+  Gemini["Gemini API (Gemma 26B / Flash Pool / 3.1 Reserve)"]
+  Groq["Groq API (Qwen 3.8 / GPT-OSS / Allam)"]
+  OpenRouter["OpenRouter API (:free Nemotron Reserve)"]
 
   Client <-->|HTTPS / WSS| HTTP
   Client <-->|WSS| WSHub
@@ -32,9 +33,9 @@ flowchart LR
   Sim -->|TX: lock + seq + insert| DB
   Sim -->|Broadcast ball <1s| WSHub
   Sim -->|Async enqueue| AIQ
-  AIQ -->|Pool 1 Primary| Gemini
-  AIQ -->|Pool 2 High-Impact| Groq
-  AIQ -->|Pool 3 Hourly Overflow| Gemini
+  AIQ -->|Parallel Race: Gemma 26B / Flash| Gemini
+  AIQ -->|Parallel Race: High-Impact Pool| Groq
+  AIQ -->|Parallel Race: High-Impact Reserve| OpenRouter
   AIQ -->|UPDATE commentary + provider| DB
   AIQ -->|Broadcast commentary| WSHub
   HTTP -->|Parameterized SQL| DB
@@ -100,33 +101,39 @@ Computed deterministically in `server/src/services/matchStats.ts` strictly from 
 
 ---
 
-## 6. AI Commentary Pipeline & Failure Policy
+## 6. AI Commentary Pipeline: OmniRoute Parallel Router & Failure Policy
 
-Implemented in `server/src/services/ai/*`:
+Implemented in `server/src/services/ai/*` (`omniRouter.ts`, `queue.ts`, `provider.ts`, `quotaBudget.ts`, `commentary.ts`):
 
 - Balls persist and broadcast immediately with `commentary: null`.
-- `CommentaryService` enqueues async work into `QuotaAwareAiQueue` backed by `QuotaBudgetTracker` (`quotaBudget.ts` + `quotaRepo.ts`) across **3 independent per-provider pools** plus a dedicated reserve:
-  1. **Pool 1 (Primary — Gemini Gemma):** `gemma-4-26b-a4b-it`, `gemma-4-31b-it` (`AI_COMMENTARY_RPM=28`, `12,000 ms` timeout, `generateContent` with `ThinkingLevel.MINIMAL`, `allowedPriorities: 'all'`, `pacingMode: 'unpaced'`, adaptive `[0s, 2.5s, 8s, 20s]` cooldowns on transient `502`/`503`/`504`).
-  2. **Pool 2 (Automatic High-Impact Failover — Groq, active when `GROQ_API_KEY` is configured):** `qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b` (`AI_GROQ_RPM=25`, `8,000 ms` timeout, `spreadLoadEvenly: true`, `pacingMode: 'utc_day_cumulative'`, `dailyLimit: 90/model`, `allowedPriorities: 'high_only'`). Detects `429` daily RPD exhaustion headers (`RPD_EXHAUSTED`) and activates up to a 6-hour UTC-midnight cooldown so exhausted free models stop wasting retry latency.
-  3. **Pool 3 (Hourly-Paced High-Impact Overflow — Gemini `v1beta` Flash):** `gemini-3.5-flash-lite`, `gemini-flash-lite-latest`, `gemini-3-flash-preview` (`AI_FLASH_COMMENTARY_RPM=12`, `9,000 ms` timeout via `v1beta` `generateContent` `MINIMAL` thinking, `spreadLoadEvenly: true`, `pacingMode: 'utc_day_cumulative'`, `dailyLimit: 60/model`, `hourlyCap: 6/model`, `allowedPriorities: 'high_only'`). `buildCommentaryProviderEntries` and `buildDefaultQuotaSpecs` hard-exclude `AI_MODERATION_MODEL` and `AI_ASK_MODEL` so `gemini-3.1-flash-lite` remains untouched for user-facing Chat Moderation, Ask the Match, and G2 Innings Summaries.
-  4. **Last Resort (Deterministic Fallback):** `buildFallbackCommentary` writes `commentary_source = 'fallback'`, `commentary_provider = 'fallback'`, `commentary_model = null`. Fallback lines are never labeled AI-generated.
-- Every persisted ball & WebSocket `commentary` message records honest `commentarySource: 'ai' | 'fallback'` plus `commentaryProvider` and `commentaryModel`; `GET /api/health` exposes `aiQuota.recentWindow` (rolling 100-ball window) and per-model UTC-day `budget` counters.
-- **Measured benchmarks & live windows:**
-  - Baseline 600-ball / 30-min (`docs/ai-gate-report.json`): `234/600` AI (**39.0%**), `2,198 ms` avg AI latency.
-  - Post-optimization 200-ball Gemini-only (`docs/ai-gate-report-200.json`): `20/200` AI (**10.0%**), `62.6` avg input tokens/call.
-  - Dual-provider 200-ball Gemini + Groq benchmark (`docs/ai-gate-report-groq-200.json`): `199/200` AI (**99.5%**), `439 ms` avg latency (`groq: 175`, `gemini: 24`).
-  - Live Render post-PR #6 (`6a0c3af`) window `1` (`#20939..#21026`, `88` settled): **`26/88` AI (`29.5%` overall)** and **`21/30` Key Moments AI (`70.0%`)**, evenly balanced across all 3 Flash overflow models (`6/6/6`), `gemma-4-26b-a4b-it` (`7`), and `openai/gpt-oss-20b` (`1`); subsequent steady-state window (`#21293..#21389`, `97` settled): **`23/97` AI (`23.7%`)** from `gemma-4-26b-a4b-it`.
-- Chat moderation and Ask phrasing use `gemini-3.1-flash-lite` (15 RPM / 250K TPM / 500 RPD free-tier quota; observed `878 ms` sample latency vs `4,445 ms` on `gemini-3.5-flash-lite`); Ask computes ground-truth stats directly from stored Postgres balls and rejects any LLM rephrasing that introduces ungrounded numbers or swaps squad player names.
-- **P4 G2 — AI Innings Summary (`inningsSummary.ts`, `summaryRepo.ts`):** When innings 1 or 2 finishes (or on innings-break boot recovery), deterministic facts compute exact Top Scorer, Best Bowler (wickets, then fewer runs, then economy), and Turning-Point Over (`runs + 12 * wickets`), optionally phrased into JSON `{ summary, highlights[3] }` by `gemini-3.1-flash-lite` / Groq failover and strictly validated with `verifyPhrasedAnswerAgainstSummary`. Persisted idempotently via `ON CONFLICT (match_id, cycle, innings) DO NOTHING`, broadcast as `innings_summary`, and hydrated on `/api/matches/:id/scorecard`. Fallback uses exact deterministic copy with `source: 'fallback'`.
+- **OmniRoute Health Scoring & Circuit Breaker (`omniRouter.ts`):**
+  - Tracks per-model `recentOutcomes` (last 20 calls, Bayesian prior `(sum + 1.5) / (n + 2)`), `ewmaLatencyMs` (`0.7 * prev + 0.3 * latency`), `consecutiveFailures`, and remaining daily budget.
+  - **Composite score:** `successRate * 1.2 + poolOrderBias + remainingDailyFraction * 0.25 + spreadBonus - latencyPenalty - failurePenalty`.
+  - **State Machine (`healthy` -> `degraded` -> `circuit_open` -> `half_open` -> `exhausted`):**
+    - Transient errors (`502`/`503`/`504`/timeout/invalid text) step micro-cooldowns (`0s`, `3s`, `10s`) while `consecutiveFailures < 3` (`degraded`).
+    - At `consecutiveFailures >= 3`, the model flips to `circuit_open` with exponential backoff (`[15s, 45s, 2m, 5m, 15m]`) so repeatedly dead endpoints (e.g. legacy `gemma-4-31b-it` at `0/161`) cannot waste attempts.
+    - When `cooldownUntil <= now`, **a single guarded `half_open` probe** (`probeInFlight`) tests recovery without stampeding; success restores `healthy`, failure doubles backoff.
+    - HTTP `429` parses Google `QuotaFailure` / `RetryInfo` (`PerMinute` sets exact `retryAfterMs`, `PerDay` / Groq or OpenRouter `RPD_EXHAUSTED` headers flip to `exhausted` until UTC midnight and self-calibrate `dailyLimit`).
+- **4-Pool Failover Order & UTC Pacing:**
+  1. **Pool 1 (Gemini Gemma 26B):** `gemma-4-26b-a4b-it` (`AI_COMMENTARY_RPM=28`, `10s` timeout, `ThinkingLevel.MINIMAL`, `dailyLimit: 14,000`, `pacingMode: 'unpaced'`, `allowedPriorities: 'all'`). `gemma-4-31b-it` is permanently removed from commentary traffic.
+  2. **Pool 2 (Gemini Flash — Key Moments Reserve):** `gemini-3.5-flash-lite` (`15 RPM` measured, `400/day` = `80%` of `500` RPD AI Studio Flash-Lite tier) + `gemini-3-flash-preview` (`5 RPM` measured, **`20` RPD confirmed via `isPerDay` `429`** -> budgeted `16/day` = `80%` with automatic `PerDay` self-calibration). `gemini-flash-lite-latest` is omitted after runtime verification showed it shares `gemini-3.5-flash-lite`'s `15 RPM` quota bucket. `gemini-3.1-flash-lite` (`15 RPM / 250K TPM / 500 RPD`) is hard-excluded so Moderation, Ask & G2 never lose capacity.
+  3. **Pool 3 (Groq — Key Moments Reserve, active when `GROQ_API_KEY` set):** `qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b` (`80/day/model` = `80%` of `100` RPD free tier, `utc_day_cumulative`, `allowedPriorities: 'high_only'`).
+  4. **Pool 4 (OpenRouter `:free` — Surgical Key-Moment Reserve, active automatically when `OPENROUTER_API_KEY` set):** `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nvidia/nemotron-3.5-super-vl:free` (`https://openrouter.ai/api/v1/chat/completions`, `reasoning: { enabled: false }`). Audited directly via `GET /api/v1/auth/key`: free-tier OpenRouter enforces an **account-wide `50 RPD` (`20 RPM`) cap shared across all `:free` models**, so OpenRouter cannot supply high-volume coverage (`50/day` vs `28,800` balls/day). `QuotaBudgetTracker` enforces an account-wide `sharedProviderDailyCap` (default `40/day`, `<= 3/hr`, synced from `/api/v1/auth/key` on boot) and restricts OpenRouter strictly to `high_only` Key Moments alongside the Flash pool budget increase (`400/day`).
+  5. **Last Resort (Deterministic Fallback):** `buildFallbackCommentary` writes `commentary_source = 'fallback'`, `commentary_provider = 'fallback'`, `commentary_model = null`.
+- **Parallel Racing (`raceCandidates` in `queue.ts`):**
+  - **Key Moments (`classifyBallPriority`):** Select up to **3** healthy models across **distinct provider pools** (skipping pools whose RPM slot queue exceeds `3.5s`) and fire all requests concurrently with per-call `AbortController` signals.
+  - **Routine Deliveries (`normal`):** Race **2** distinct healthy models only when a secondary routine-surplus pool has `< 50%` hourly budget used & `< 75%` daily cap used; drops cleanly to a **single call** (`gemma-4-26b-a4b-it`) so scarce Flash (`400/day`), Groq (`80/model`), and OpenRouter (`40/day` shared) quotas never burn on routine deliveries.
+  - First valid grounded completion wins (`validateCommentaryOutput`), immediately aborts slower/failing siblings without penalizing aborted models, records exact winner `provider`/`model`, and invokes `persistAndBroadcast` strictly once per ball.
+- **Observability:** `GET /api/health` exposes `aiQuota.recentWindow` (up to `200` recent settled balls with `overall` + `keyMoments` `aiPct` & `avgAiLatencyMs`), `aiQuota.racing` (`racedBalls`, `parallelCallsDispatched`, `avgWinnerLatencyMs`), and per-model OmniRoute state (`healthy | degraded | circuit_open | half_open | exhausted`, `recentSuccessRate`, `ewmaLatencyMs`, `remainingDaily`).
+- **P4 G2 — AI Innings Summary (`inningsSummary.ts`, `summaryRepo.ts`):** Deterministic facts (Top Scorer, Best Bowler, Turning-Point Over) anchored before optional LLM phrasing across Gemini Flash-Lite -> Groq -> OpenRouter `:free` targets, validated with exact count (`3`) and decimal/player attribution checks.
 
 ---
 
-## 7. Frontend Design System (Minimal Dark Broadcast Desk — Frozen)
+## 7. Frontend Design System (Light Editorial Broadcast — v2 Final)
 
-- **Tokens:** Void/canvas `#0A0A0B`, primary surface `#111113`, secondary/elevated surfaces `#17171A` / `#202024`, primary interactive ink/chrome `#FAFAFA` (pure white active tabs/controls — zero neon lime UI chrome), `1px` hairlines `rgba(255, 255, 255, 0.08)`, alert crimson `#EF4444` (wickets/errors only), and team identity accents `MAR` teal `#36B6A0` / `BLZ` gold `#E8B84E` strictly scoped to thin team crest left/right borders, outcome dots (`4` = teal, `6` = gold), chart series, and the Win Probability bar. Zero radial glows, zero colored box shadows, zero glassmorphism.
-- **Typography:** Self-hosted `.woff2` `Barlow Condensed` (`60–108px` desktop centered display score & uppercase small-caps section headers), `Inter` (UI body), and `JetBrains Mono` (tabular telemetry counters & quiet `AI · Gemma/Groq/Flash` or `Fallback` tags) loaded via `next/font/local` for 100% network-free Docker builds.
-- **Components & Motion:** FotMob/CREX-inspired Hero with centered condensed score flanked by `MAR`/`BLZ` thin-accent crests, lower-third Chase/Innings strip, Win Probability estimate track, borderless 2-column Crease battle rows (initials avatars with thin team rings, partnership/last-wicket, SR/Economy), Last-10-Overs Momentum strip + Manhattan & Worm SVGs, hairline editorial Ball-by-Ball Timeline, Over Challenge tiles, Top-3 Podium Leaderboard, initials-avatar moderated Fan Chat, Ask the Match with Web Speech API **Voice Ask** toggle (`AskPanel.tsx`), sticky mini-scorebar on scroll, and responsive `390×844` mobile 5-tab bottom bar (`prefers-reduced-motion` honored cleanly).
-- **PWA Offline Scorecard (Verified Live in Headless Chrome):** `web/public/manifest.webmanifest` and `web/public/sw.js` (`Cache-Control: no-cache`, network-first HTML navigation, **explicit bypass for `/api/*` and `/ws*`**), paired with `localStorage` scorecard/summary snapshots (`krikbuzz_offline_snapshot_<matchId>`) rendered offline behind an explicit cached-snapshot warning banner and auto-resynced on browser `'online'`.
+- **Tokens (`web/src/app/globals.css`):** Warm ivory base `#F6F4EF`, crisp panel surface `#FFFFFF`, raised surface `#FBFAF7`, hairlines `#E6E1D8` / `#EAECF0`, deep ink hero `#101828` (`#0B1220` lower-third strip — the single dark broadcast block on the light page), Team `MAR` teal `#0E9594` (chips/bars/#0B6E6D text), Team `BLZ` gold `#D9930D` (chips/bars/#9A6500 text), Signature Broadcast Coral `#FF5C39` (buttons, `INN LIVE` pill, active underline/dock bar), Wicket Crimson `#D92D20`, Extra Amber `#DC6803`, Dot/Single `#D0D5DD`/`#EAECF0`, Success `#039855`, and muted labels `#667085` (light) / `#98A2B3` (dark hero). Zero neon glows, zero purple-blue gradients, WCAG AA verified across every fill/text pair.
+- **Typography:** Self-hosted `.woff2` `Barlow Condensed` (`60–104px` centered hero score), `Inter` (editorial UI), and `JetBrains Mono` (tabular counters) via `next/font/local`.
+- **Components & Motion:** Dark `#101828` Broadcast Scoreboard + Lower-Third above white Win Probability bar, Crease Batters/Bowler cards, circular `Recent 12 Balls` (`100%` unclipped at `390px`), Last-10-Overs Momentum strip + white-grid Manhattan & Worm SVG charts, CREX/Cricbuzz coral-underlined tabs, Over Challenge coral-tinted lock state, Podium Leaderboard, PWA Offline Scorecard + Voice Ask, and `prefers-reduced-motion`-guarded compositor animations (`score-pop` `220ms`, `wicket-flash` `600ms`, `feed-enter` `180ms`, `bar-rise` `280ms`, `worm-draw` `420ms`).
 
 ---
 
