@@ -78,15 +78,15 @@ export default function SignupPage() {
 
             <ul className="auth-feature-list">
               <li className="auth-feature-item">
-                <span style={{ color: 'var(--accent-lime)', fontWeight: 700 }}>01</span>
+                <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 700 }}>01</span>
                 <span>Cycle leaderboard updated in real time as overs complete.</span>
               </li>
               <li className="auth-feature-item">
-                <span style={{ color: 'var(--accent-teal)', fontWeight: 700 }}>02</span>
+                <span className="mono" style={{ color: 'var(--team-mar)', fontWeight: 700 }}>02</span>
                 <span>AI-moderated live fan chat persisted across page reloads.</span>
               </li>
               <li className="auth-feature-item">
-                <span style={{ color: 'var(--accent-gold)', fontWeight: 700 }}>03</span>
+                <span className="mono" style={{ color: 'var(--team-blz)', fontWeight: 700 }}>03</span>
                 <span>Instant match Q&A grounded strictly in delivered ball telemetry.</span>
               </li>
             </ul>
@@ -178,9 +178,9 @@ export default function SignupPage() {
               </button>
             </form>
 
-            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-slate)', fontSize: 13.5, color: 'var(--text-secondary)' }}>
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-hairline)', fontSize: 13.5, color: 'var(--text-secondary)' }}>
               Already registered?{' '}
-              <Link href="/login" style={{ color: 'var(--accent-lime)', fontWeight: 700 }}>
+              <Link href="/login" style={{ color: 'var(--text-primary)', fontWeight: 700, borderBottom: '1px solid var(--border-strong)' }}>
                 Sign in →
               </Link>
             </div>

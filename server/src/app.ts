@@ -46,6 +46,7 @@ export interface AppDependencies {
   authIpLimiter: SlidingWindowRateLimiter;
   chatLimiter: SlidingWindowRateLimiter;
   askLimiter: SlidingWindowRateLimiter;
+  getHealthExtra?: () => Record<string, unknown>;
 }
 
 function findWebDistDir(): string | null {
@@ -123,6 +124,7 @@ export function createApp(deps: AppDependencies): Express {
       wsConnections: deps.wsHub.getConnectionCount(),
       simulatorStatus: deps.simulator.getStatus(),
       lastSeq: deps.simulator.getLatestSeq(),
+      ...(deps.getHealthExtra ? deps.getHealthExtra() : {}),
     }))
   );
 

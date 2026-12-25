@@ -1,4 +1,5 @@
 import { createLogger } from '../../utils/logger.js';
+import type { BallImpactPriority, QuotaBudgetTracker } from './quotaBudget.js';
 
 const log = createLogger('ai:queue');
 
@@ -6,6 +7,7 @@ export interface ProviderPoolConfig {
   providerName: string;
   models: string[];
   maxRpm: number;
+  spreadLoadEvenly?: boolean;
 }
 
 export interface QuotaQueueOptions {
@@ -16,6 +18,7 @@ export interface QuotaQueueOptions {
   maxQueueLength?: number;
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
+  budgetTracker?: QuotaBudgetTracker;
 }
 
 export interface QuotaStats {
@@ -36,6 +39,7 @@ export interface QuotaStats {
 
 interface QueuedTask {
   id: string;
+  priority?: BallImpactPriority;
   isStale?: () => boolean;
   run: (model: string, providerName: string) => Promise<{
     inputTokens: number;
@@ -48,6 +52,7 @@ interface QueuedTask {
 interface PoolState {
   providerName: string;
   models: string[];
+  spreadLoadEvenly: boolean;
   minIntervalMs: number;
   modelCursor: number;
   nextSlotAt: number;
@@ -65,6 +70,7 @@ export class QuotaAwareAiQueue {
   private readonly maxQueueLength: number;
   private readonly retryBackoffMs: number;
   private readonly transientCooldownsMs: number[];
+  private readonly budgetTracker?: QuotaBudgetTracker;
   private readonly queue: QueuedTask[] = [];
   private activeWorkers = 0;
   private stopped = false;
@@ -106,6 +112,7 @@ export class QuotaAwareAiQueue {
       .map((p) => ({
         providerName: p.providerName,
         models: p.models,
+        spreadLoadEvenly: Boolean(p.spreadLoadEvenly),
         minIntervalMs: Math.max(50, Math.ceil(60_000 / Math.max(1, p.maxRpm))),
         modelCursor: 0,
         nextSlotAt: 0,
@@ -118,6 +125,7 @@ export class QuotaAwareAiQueue {
     this.maxQueueLength = options.maxQueueLength ?? 60;
     this.retryBackoffMs = options.retryBackoffMs ?? 1_500;
     this.transientCooldownsMs = options.transientCooldownsMs ?? DEFAULT_TRANSIENT_COOLDOWNS_MS;
+    this.budgetTracker = options.budgetTracker;
   }
 
   enqueue(task: QueuedTask): void {
@@ -154,27 +162,38 @@ export class QuotaAwareAiQueue {
   private pickModelFromPool(
     pool: PoolState,
     now: number,
-    opts?: { excludeKeys?: Set<string>; preferDifferentFrom?: string }
+    opts?: { excludeKeys?: Set<string>; preferDifferentFrom?: string; priority?: BallImpactPriority }
   ): string | null {
-    const eligible: Array<{ model: string; idx: number; streak: number }> = [];
+    const priority = opts?.priority ?? 'normal';
+    const eligible: Array<{ model: string; idx: number; streak: number; dailyAttempts: number }> = [];
     for (let i = 0; i < pool.models.length; i++) {
       const idx = (pool.modelCursor + i) % pool.models.length;
       const candidate = pool.models[idx]!;
       if (opts?.excludeKeys?.has(`${pool.providerName}:${candidate}`)) continue;
+      if (this.budgetTracker && !this.budgetTracker.canAttempt(pool.providerName, candidate, priority, now)) {
+        continue;
+      }
       const cooldownUntil = pool.modelCooldownUntil.get(candidate) ?? 0;
       if (cooldownUntil <= now) {
         eligible.push({
           model: candidate,
           idx,
           streak: this.getEffectiveStreak(pool, candidate, now),
+          dailyAttempts: this.budgetTracker?.getTodayAttempts(pool.providerName, candidate, now) ?? 0,
         });
       }
     }
 
     if (eligible.length === 0) return null;
 
-    // Prefer healthiest models (lowest recent transient failure streak), rotating cleanly among ties
-    eligible.sort((a, b) => a.streak - b.streak);
+    // Prefer healthiest models; within evenly-spread failover pools also pick lowest daily usage first
+    eligible.sort((a, b) =>
+      a.streak !== b.streak
+        ? a.streak - b.streak
+        : pool.spreadLoadEvenly
+          ? a.dailyAttempts - b.dailyAttempts
+          : 0
+    );
     let chosen = eligible[0]!;
     if (opts?.preferDifferentFrom && chosen.model === opts.preferDifferentFrom) {
       const healthyAlt = eligible.find(
@@ -190,7 +209,12 @@ export class QuotaAwareAiQueue {
 
   private pickCandidate(
     now: number,
-    opts?: { excludeProvider?: string; excludeKeys?: Set<string>; preferDifferentKey?: string }
+    opts?: {
+      excludeProvider?: string;
+      excludeKeys?: Set<string>;
+      preferDifferentKey?: string;
+      priority?: BallImpactPriority;
+    }
   ): { pool: PoolState; model: string } | null {
     for (const pool of this.pools) {
       if (opts?.excludeProvider && pool.providerName === opts.excludeProvider) continue;
@@ -202,6 +226,7 @@ export class QuotaAwareAiQueue {
       const model = this.pickModelFromPool(pool, now, {
         excludeKeys: opts?.excludeKeys,
         preferDifferentFrom,
+        priority: opts?.priority,
       });
       if (model) {
         return { pool, model };
@@ -247,11 +272,28 @@ export class QuotaAwareAiQueue {
 
     if (/429|quota|rate.?limit|resource_exhausted/i.test(message)) {
       this.stats.rateLimitedCount += 1;
-      pool.modelCooldownUntil.set(model, now + 60_000);
+      const isDailyExhausted = /RPD_EXHAUSTED|requests per day|tokens per day|\bper day\b|\bRPD\b/i.test(
+        message
+      );
+      this.budgetTracker?.recordRateLimit(pool.providerName, model, isDailyExhausted, 'commentary', now);
+      if (isDailyExhausted) {
+        const nextUtcMidnight = Date.UTC(
+          new Date(now).getUTCFullYear(),
+          new Date(now).getUTCMonth(),
+          new Date(now).getUTCDate() + 1,
+          0,
+          0,
+          30
+        );
+        pool.modelCooldownUntil.set(model, Math.min(nextUtcMidnight, now + 6 * 3_600_000));
+      } else {
+        pool.modelCooldownUntil.set(model, now + 60_000);
+      }
       return 'rate_limit';
     }
 
     if (/502|503|504|unavailable|deadline_exceeded|timeout|empty response|failed factual validation/i.test(message)) {
+      this.budgetTracker?.recordTransientError(pool.providerName, model, 'commentary', now);
       const nextStreak = this.getEffectiveStreak(pool, model, now) + 1;
       pool.transientStreak.set(model, nextStreak);
       pool.lastFailureAt.set(model, now);
@@ -273,6 +315,7 @@ export class QuotaAwareAiQueue {
   ): void {
     pool.transientStreak.set(model, 0);
     pool.modelCooldownUntil.delete(model);
+    this.budgetTracker?.recordSuccess(pool.providerName, model, 'commentary');
     this.stats.completedAi += 1;
     this.stats.totalInputTokens += metrics.inputTokens;
     this.stats.totalOutputTokens += metrics.outputTokens;
@@ -315,19 +358,20 @@ export class QuotaAwareAiQueue {
       return;
     }
 
-    let candidate = this.pickCandidate(Date.now());
+    const priority = task.priority ?? 'normal';
+    let candidate = this.pickCandidate(Date.now(), { priority });
     if (!candidate) {
       const waitMs = this.getEarliestCooldownMs(Date.now());
       if (waitMs !== null && waitMs > 0 && waitMs <= 10_000) {
         await this.sleepCancellable(waitMs + 50);
         if (!this.stopped && !task.isStale?.()) {
-          candidate = this.pickCandidate(Date.now());
+          candidate = this.pickCandidate(Date.now(), { priority });
         }
       }
     }
     if (!candidate) {
       this.stats.fallbackUsed += 1;
-      await task.onFallback('all_models_cooling_down');
+      await task.onFallback('budget_or_cooldown');
       return;
     }
 
@@ -340,6 +384,7 @@ export class QuotaAwareAiQueue {
     }
 
     const triedKeys = new Set<string>([`${candidate.pool.providerName}:${candidate.model}`]);
+    this.budgetTracker?.recordAttemptStart(candidate.pool.providerName, candidate.model, 'commentary');
 
     try {
       const metrics = await task.run(candidate.model, candidate.pool.providerName);
@@ -354,13 +399,14 @@ export class QuotaAwareAiQueue {
         return;
       }
 
-      // 1. Prefer immediate cross-provider failover (e.g. Gemini Gemma -> Groq Llama) without sleeping on Gemini backoff
+      // 1. Prefer immediate cross-provider failover (e.g. Gemini Gemma -> Groq -> Flash) without sleeping on backoff
       let retryCandidate = this.pickCandidate(Date.now(), {
         excludeProvider: candidate.pool.providerName,
         excludeKeys: triedKeys,
+        priority,
       });
 
-      // 2. If no healthy alternate provider exists (e.g. GROQ_API_KEY not configured), wait transient backoff and try best healthy alternative
+      // 2. If no healthy alternate provider is eligible for this priority/budget, wait transient backoff and retry
       if (!retryCandidate) {
         if (failureKind === 'transient' && this.retryBackoffMs > 0) {
           const jitter = Math.floor(Math.random() * Math.min(600, this.retryBackoffMs * 0.5));
@@ -374,15 +420,20 @@ export class QuotaAwareAiQueue {
           return;
         }
 
-        // Preserve health-aware preference: avoid transient failure only if another healthy model isn't significantly worse
         if (failureKind === 'transient') {
           retryCandidate = this.pickCandidate(Date.now(), {
             preferDifferentKey: `${candidate.pool.providerName}:${candidate.model}`,
+            priority,
           });
         } else {
-          retryCandidate = this.pickCandidate(Date.now(), { excludeKeys: triedKeys });
+          retryCandidate = this.pickCandidate(Date.now(), { excludeKeys: triedKeys, priority });
         }
-        if (!retryCandidate && failureKind === 'transient') {
+        if (
+          !retryCandidate &&
+          failureKind === 'transient' &&
+          (!this.budgetTracker ||
+            this.budgetTracker.canAttempt(candidate.pool.providerName, candidate.model, priority))
+        ) {
           retryCandidate = candidate;
         }
       }
@@ -397,6 +448,12 @@ export class QuotaAwareAiQueue {
           return;
         }
 
+        this.budgetTracker?.recordAttemptStart(
+          retryCandidate.pool.providerName,
+          retryCandidate.model,
+          'commentary'
+        );
+
         try {
           const retryMetrics = await task.run(
             retryCandidate.model,
@@ -407,15 +464,21 @@ export class QuotaAwareAiQueue {
         } catch (retryErr) {
           this.recordFailure(retryCandidate.pool, retryCandidate.model, retryErr);
 
-          // 3. If secondary provider failed on one model (e.g. 8B 429) while another healthy model remains, attempt one last hop
+          // 3. Last-resort hop to an untried model/provider (e.g. Pool 2 Groq -> Pool 3 Flash) on high-priority balls
           if (this.pools.length > 1 && !this.stopped && !task.isStale?.()) {
             const thirdCandidate = this.pickCandidate(Date.now(), {
               excludeProvider: candidate.pool.providerName,
               excludeKeys: triedKeys,
+              priority,
             });
             if (thirdCandidate) {
               await this.reserveRateSlot(thirdCandidate.pool);
               if (!this.stopped && !task.isStale?.()) {
+                this.budgetTracker?.recordAttemptStart(
+                  thirdCandidate.pool.providerName,
+                  thirdCandidate.model,
+                  'commentary'
+                );
                 try {
                   const m3 = await task.run(thirdCandidate.model, thirdCandidate.pool.providerName);
                   this.recordSuccess(thirdCandidate.pool, thirdCandidate.model, m3);

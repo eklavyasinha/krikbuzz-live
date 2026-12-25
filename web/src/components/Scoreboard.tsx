@@ -139,30 +139,15 @@ export const Scoreboard = memo(function Scoreboard({
       aria-label="Live match broadcast scoreboard"
     >
       <div className="hero-stage">
-        <div className="hero-atmosphere" aria-hidden="true" />
-        {/* Crisp SVG pitch-line telemetry texture behind scoreboard */}
-        <svg
-          className="hero-pitch-svg"
-          viewBox="0 0 1200 320"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <ellipse cx="600" cy="160" rx="460" ry="138" fill="none" stroke="#F4F6F3" strokeWidth="1.5" strokeDasharray="6 6" />
-          <ellipse cx="600" cy="160" rx="230" ry="74" fill="none" stroke="#F4F6F3" strokeWidth="1.2" />
-          <rect x="530" y="138" width="140" height="44" fill="none" stroke="#F4F6F3" strokeWidth="1.2" />
-          <line x1="552" y1="132" x2="552" y2="188" stroke="#F4F6F3" strokeWidth="1.2" />
-          <line x1="648" y1="132" x2="648" y2="188" stroke="#F4F6F3" strokeWidth="1.2" />
-        </svg>
-
         <h1 className="sr-only">
           {match.teams[0].name} ({match.teams[0].shortName}) vs {match.teams[1].name} (
           {match.teams[1].shortName})
         </h1>
 
-        {/* Broadcast Top Status Meta Row */}
+        {/* Clean Top Meta Row */}
         <div className="hero-topbar">
-          <div className="hero-match-meta display-caps">
-            <span style={{ color: 'var(--accent-lime)' }}>Krikbuzz T20</span>
+          <div className="hero-match-meta">
+            <span style={{ color: 'var(--text-secondary)' }}>Krikbuzz T20</span>
             <span>·</span>
             <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>
               Cycle #{match.cycle}
@@ -175,7 +160,7 @@ export const Scoreboard = memo(function Scoreboard({
           </span>
         </div>
 
-        {/* Symmetric Broadcast Team Split + Giant Condensed Score Center */}
+        {/* Symmetric Team Flanks + Dominant Condensed Score Center */}
         <div className="hero-center-band">
           <div className="hero-team-wing">
             <span className="team-shield team-shield--mar" aria-hidden="true">
@@ -196,7 +181,15 @@ export const Scoreboard = memo(function Scoreboard({
           </div>
 
           <div className="hero-score-core">
-            <div className="display-caps" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                textTransform: 'uppercase',
+                letterSpacing: '0.09em',
+                color: 'var(--text-muted)',
+              }}
+            >
               {battingTeamName}
             </div>
             <div className="display-score score-figures tabular" data-testid="live-score">
@@ -205,8 +198,8 @@ export const Scoreboard = memo(function Scoreboard({
               </span>
             </div>
             <div className="hero-score-subline mono tabular" data-testid="live-overs">
-              <strong style={{ color: 'var(--accent-lime)' }}>({match.score.overs} ov)</strong>
-              <span>·</span>
+              <strong style={{ color: 'var(--text-primary)' }}>{match.score.overs} ov</strong>
+              <span style={{ color: 'var(--text-muted)' }}>·</span>
               <span>CRR {match.score.runRate.toFixed(2)}</span>
             </div>
           </div>
@@ -236,7 +229,7 @@ export const Scoreboard = memo(function Scoreboard({
         {completedSummary ? (
           <>
             <div className="lower-third-item">
-              <span className="display-caps" style={{ color: 'var(--accent-lime)', fontSize: 13.5 }}>
+              <span className="display-caps" style={{ color: 'var(--text-primary)', fontSize: 13 }}>
                 {completedSummary}
               </span>
             </div>
@@ -250,10 +243,10 @@ export const Scoreboard = memo(function Scoreboard({
         scorecard.ballsRemaining !== null ? (
           <>
             <div className="lower-third-item">
-              <span className="display-caps" style={{ color: 'var(--accent-lime)', fontSize: 13 }}>
-                CHASE TARGET {match.target}
+              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-secondary)' }}>
+                Target {match.target}
               </span>
-              <span style={{ color: 'var(--text-muted)' }}>|</span>
+              <span style={{ color: 'var(--text-muted)' }}>·</span>
               <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
                 Need {scorecard.requiredRuns} off {scorecard.ballsRemaining} balls
               </span>
@@ -261,7 +254,7 @@ export const Scoreboard = memo(function Scoreboard({
             <div className="lower-third-item mono" style={{ color: 'var(--text-secondary)' }}>
               {scorecard.requiredRunRate !== null && (
                 <span>
-                  RRR <strong style={{ color: 'var(--team-blz)' }}>{scorecard.requiredRunRate.toFixed(2)}</strong>
+                  RRR <strong style={{ color: 'var(--text-primary)' }}>{scorecard.requiredRunRate.toFixed(2)}</strong>
                 </span>
               )}
               {scorecard.currentPartnership && (
@@ -277,14 +270,14 @@ export const Scoreboard = memo(function Scoreboard({
         ) : (
           <>
             <div className="lower-third-item">
-              <span className="display-caps" style={{ color: 'var(--team-mar)', fontSize: 13 }}>
-                1ST INNINGS SET
+              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-secondary)' }}>
+                1st Innings
               </span>
               {projAtCrr !== null && (
                 <>
                   <span style={{ color: 'var(--text-muted)' }}>·</span>
                   <span className="mono" style={{ color: 'var(--text-secondary)' }}>
-                    Proj @ CRR: <strong style={{ color: 'var(--text-primary)' }}>{projAtCrr}</strong>
+                    Proj @ CRR <strong style={{ color: 'var(--text-primary)' }}>{projAtCrr}</strong>
                   </span>
                 </>
               )}
@@ -292,17 +285,17 @@ export const Scoreboard = memo(function Scoreboard({
             <div className="lower-third-item mono" style={{ color: 'var(--text-secondary)' }}>
               {scorecard?.currentPartnership ? (
                 <span>
-                  P&apos;ship:{' '}
+                  P&apos;ship{' '}
                   <strong style={{ color: 'var(--text-primary)' }}>
-                    {scorecard.currentPartnership.runs} ({scorecard.currentPartnership.balls})
+                    {scorecard.currentPartnership.runs}({scorecard.currentPartnership.balls})
                   </strong>
                 </span>
               ) : (
-                <span>20 overs T20 simulation</span>
+                <span>T20 20 overs</span>
               )}
               {scorecard?.lastWicket && (
                 <span className="hide-mobile-inline">
-                  · Last Wkt: {scorecard.lastWicket.batter} {scorecard.lastWicket.runs}({scorecard.lastWicket.ballsFaced})
+                  · Last wkt {scorecard.lastWicket.batter} {scorecard.lastWicket.runs}({scorecard.lastWicket.ballsFaced})
                 </span>
               )}
             </div>
@@ -354,7 +347,7 @@ export const Scoreboard = memo(function Scoreboard({
                   </span>
                   <span style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {strikerName}
-                    <span style={{ color: 'var(--accent-lime)', marginLeft: 3 }}>*</span>
+                    <span style={{ color: 'var(--text-secondary)', marginLeft: 3 }}>*</span>
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -450,7 +443,7 @@ export const Scoreboard = memo(function Scoreboard({
                     {scorecard.currentBowler}
                   </span>
                 </div>
-                <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: teamABatting ? 'var(--team-blz)' : 'var(--team-mar)' }}>
+                <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
                   {bowlerStat
                     ? `${bowlerStat.wickets}-${bowlerStat.runsConceded} (${bowlerStat.overs})`
                     : '0-0 (0.0)'}
@@ -497,7 +490,7 @@ export const Scoreboard = memo(function Scoreboard({
                     {displayTopBowler.name}
                   </span>
                 </div>
-                <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: teamABatting ? 'var(--team-blz)' : 'var(--team-mar)' }}>
+                <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
                   {displayTopBowler.wickets}-{displayTopBowler.runsConceded} ({displayTopBowler.overs})
                 </span>
               </div>
@@ -514,7 +507,7 @@ export const Scoreboard = memo(function Scoreboard({
 
       {/* Recent Balls Strip */}
       <div className="recent-wrap">
-        <span className="display-caps" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+        <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
           Recent 12 Balls
         </span>
         <div className="recent-strip" aria-label="Recent deliveries">

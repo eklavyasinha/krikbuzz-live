@@ -151,7 +151,7 @@ export const MatchCharts = memo(function MatchCharts({
                         width: 6,
                         height: 6,
                         borderRadius: '50%',
-                        background: '#E36B6B',
+                        background: '#EF4444',
                       }}
                     />
                   )}
@@ -180,8 +180,8 @@ export const MatchCharts = memo(function MatchCharts({
         <div className="chart-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <div>
-              <div className="display-caps" style={{ fontSize: 13.5 }}>Manhattan · Runs per Over</div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              <div className="panel-title">Manhattan · Runs per Over</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
                 {manhattanInn.battingTeam} · red dots = wickets
               </div>
             </div>
@@ -197,10 +197,10 @@ export const MatchCharts = memo(function MatchCharts({
                       padding: '0 8px',
                       fontSize: 11,
                       background:
-                        manhattanInn.innings === num ? 'var(--accent-lime)' : 'var(--surface-2)',
+                        manhattanInn.innings === num ? '#FAFAFA' : 'var(--surface-2)',
                       borderColor:
-                        manhattanInn.innings === num ? 'var(--accent-lime)' : 'var(--border-slate)',
-                      color: manhattanInn.innings === num ? '#090F15' : 'var(--text-secondary)',
+                        manhattanInn.innings === num ? '#FAFAFA' : 'var(--border-hairline)',
+                      color: manhattanInn.innings === num ? '#0A0A0B' : 'var(--text-secondary)',
                     }}
                     onClick={() => setSelectedInnings(num)}
                   >
@@ -227,10 +227,10 @@ export const MatchCharts = memo(function MatchCharts({
                     y1={y}
                     x2={W - PAD_R}
                     y2={y}
-                    stroke="rgba(164, 175, 184, 0.14)"
+                    stroke="rgba(255, 255, 255, 0.08)"
                     strokeDasharray="3 3"
                   />
-                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#A4AFB8">
+                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#71717A">
                     {val}
                   </text>
                 </g>
@@ -247,7 +247,7 @@ export const MatchCharts = memo(function MatchCharts({
               const fill = teamColorForName(manhattanInn.battingTeam, teamAName);
               return (
                 <g key={ov.over}>
-                  <rect x={x} y={y} width={barW} height={barH} rx={3} fill={fill} opacity={0.9}>
+                  <rect x={x} y={y} width={barW} height={barH} rx={2} fill={fill} opacity={0.9}>
                     <title>{`Over ${ov.over}: ${ov.runs} runs, ${ov.wickets} wicket(s)`}</title>
                   </rect>
                   {Array.from({ length: ov.wickets }).map((_, wi) => (
@@ -256,8 +256,8 @@ export const MatchCharts = memo(function MatchCharts({
                       cx={x + barW / 2}
                       cy={Math.max(8, y - 6 - wi * 8)}
                       r={3.2}
-                      fill="#E36B6B"
-                      stroke="#090F15"
+                      fill="#EF4444"
+                      stroke="#0A0A0B"
                       strokeWidth="1"
                     />
                   ))}
@@ -267,7 +267,7 @@ export const MatchCharts = memo(function MatchCharts({
                       y={H - 8}
                       textAnchor="middle"
                       fontSize="9.5"
-                      fill="#A4AFB8"
+                      fill="#71717A"
                     >
                       {ov.over}
                     </text>
@@ -280,8 +280,8 @@ export const MatchCharts = memo(function MatchCharts({
 
         <div className="chart-card">
           <div>
-            <div className="display-caps" style={{ fontSize: 13.5 }}>Innings Progression Worm</div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', gap: 12, marginTop: 2, flexWrap: 'wrap' }}>
+            <div className="panel-title">Innings Progression Worm</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', gap: 12, marginTop: 3, flexWrap: 'wrap' }}>
               {inn1 && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <span style={{ width: 10, height: 3, borderRadius: 2, background: teamColorForName(inn1.battingTeam, teamAName) }} />
@@ -313,10 +313,10 @@ export const MatchCharts = memo(function MatchCharts({
                     y1={y}
                     x2={W - PAD_R}
                     y2={y}
-                    stroke="rgba(164, 175, 184, 0.14)"
+                    stroke="rgba(255, 255, 255, 0.08)"
                     strokeDasharray="3 3"
                   />
-                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#A4AFB8">
+                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#71717A">
                     {val}
                   </text>
                 </g>
@@ -329,7 +329,7 @@ export const MatchCharts = memo(function MatchCharts({
                 y1={toY(target)}
                 x2={W - PAD_R}
                 y2={toY(target)}
-                stroke="rgba(183, 227, 106, 0.55)"
+                stroke="rgba(255, 255, 255, 0.35)"
                 strokeDasharray="4 3"
               />
             )}
@@ -338,7 +338,7 @@ export const MatchCharts = memo(function MatchCharts({
               <polyline
                 fill="none"
                 stroke={teamColorForName(inn1.battingTeam, teamAName)}
-                strokeWidth="2.4"
+                strokeWidth="2.2"
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 points={linePoints(prog1)}
@@ -349,7 +349,7 @@ export const MatchCharts = memo(function MatchCharts({
               <polyline
                 fill="none"
                 stroke={teamColorForName(inn2.battingTeam, teamAName)}
-                strokeWidth="2.6"
+                strokeWidth="2.4"
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 points={linePoints(prog2)}
@@ -363,9 +363,9 @@ export const MatchCharts = memo(function MatchCharts({
                     key={`w1-${p.over}`}
                     cx={toX(p.over)}
                     cy={toY(p.totalRuns)}
-                    r={3.5}
-                    fill="#E36B6B"
-                    stroke="#090F15"
+                    r={3.2}
+                    fill="#EF4444"
+                    stroke="#0A0A0B"
                     strokeWidth="1"
                   />
                 )
@@ -377,9 +377,9 @@ export const MatchCharts = memo(function MatchCharts({
                     key={`w2-${p.over}`}
                     cx={toX(p.over)}
                     cy={toY(p.totalRuns)}
-                    r={3.5}
-                    fill="#E36B6B"
-                    stroke="#090F15"
+                    r={3.2}
+                    fill="#EF4444"
+                    stroke="#0A0A0B"
                     strokeWidth="1"
                   />
                 )
@@ -392,7 +392,7 @@ export const MatchCharts = memo(function MatchCharts({
                 y={H - 8}
                 textAnchor="middle"
                 fontSize="9.5"
-                fill="#A4AFB8"
+                fill="#71717A"
               >
                 {ovTick} ov
               </text>

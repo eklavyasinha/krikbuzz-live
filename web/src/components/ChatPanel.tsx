@@ -7,7 +7,7 @@ import { ApiError, api } from '../lib/api';
 import type { ChatMessageRecord } from '../lib/types';
 
 function getAvatarStyle(userId: string, isMine: boolean): string {
-  if (isMine) return 'initials-badge initials-badge--lime';
+  if (isMine) return 'initials-badge initials-badge--self';
   let sum = 0;
   for (let i = 0; i < userId.length; i++) sum += userId.charCodeAt(i);
   return sum % 2 === 0 ? 'initials-badge initials-badge--mar' : 'initials-badge initials-badge--blz';
@@ -109,7 +109,7 @@ export function ChatPanel({
     <section className="panel" aria-label="Fan chat">
       <div className="panel-header">
         <h2 className="panel-title">Fan Chat</h2>
-        <span className="status-pill mono" style={{ padding: '2px 8px', fontSize: 11 }}>
+        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           AI moderated · 5/10s
         </span>
       </div>
@@ -117,17 +117,15 @@ export function ChatPanel({
       <div
         ref={listRef}
         style={{
-          height: 290,
+          height: 280,
           overflowY: 'auto',
-          padding: 14,
           display: 'flex',
           flexDirection: 'column',
-          gap: 8,
-          background: 'var(--bg-void)',
+          background: 'var(--surface-1)',
         }}
       >
         {messages.length === 0 ? (
-          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: 'auto', textAlign: 'center' }}>
+          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: 'auto', textAlign: 'center', padding: 16 }}>
             No fan reactions yet. Start the match-day thread!
           </div>
         ) : (
@@ -138,15 +136,13 @@ export function ChatPanel({
                 key={m.id}
                 className="chat-bubble"
                 style={{
-                  opacity: m.optimistic ? 0.65 : 1,
-                  padding: '9px 11px',
-                  borderRadius: 10,
-                  background: isMine ? 'rgba(183, 227, 106, 0.08)' : 'var(--surface-1)',
-                  border: '1px solid',
-                  borderColor: isMine ? 'rgba(183, 227, 106, 0.35)' : 'rgba(41, 56, 69, 0.72)',
+                  opacity: m.optimistic ? 0.6 : 1,
+                  padding: '10px 16px',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                  background: isMine ? 'rgba(255, 255, 255, 0.03)' : 'transparent',
                   display: 'flex',
                   alignItems: 'flex-start',
-                  gap: 9,
+                  gap: 10,
                 }}
               >
                 <span className={getAvatarStyle(m.userId, isMine)} aria-hidden="true">
@@ -154,10 +150,10 @@ export function ChatPanel({
                 </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-                    <strong style={{ color: isMine ? 'var(--accent-lime)' : 'var(--team-mar)' }}>
+                    <strong style={{ color: 'var(--text-primary)' }}>
                       {m.name}
                     </strong>
-                    <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                    <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>
                       {m.optimistic
                         ? 'sending…'
                         : new Date(m.createdAt).toLocaleTimeString([], {
@@ -166,7 +162,7 @@ export function ChatPanel({
                           })}
                     </span>
                   </div>
-                  <div style={{ fontSize: 13.5, marginTop: 2, wordBreak: 'break-word' }}>{m.text}</div>
+                  <div style={{ fontSize: 13.5, marginTop: 2, color: 'var(--text-secondary)', wordBreak: 'break-word' }}>{m.text}</div>
                 </div>
               </div>
             );
@@ -174,7 +170,7 @@ export function ChatPanel({
         )}
       </div>
 
-      <div className="panel-body" style={{ borderTop: '1px solid rgba(41, 56, 69, 0.8)' }}>
+      <div className="panel-body" style={{ borderTop: '1px solid var(--border-hairline)' }}>
         {notice && (
           <div
             className={notice.kind === 'moderation' ? 'alert alert--moderation' : 'alert alert--error'}

@@ -97,8 +97,8 @@ export const Leaderboard = memo(function Leaderboard({
                     >
                       {entry.name}
                     </span>
-                    <span className="display-score" style={{ fontSize: isFirst ? 22 : 18, color: 'var(--accent-lime)' }}>
-                      {entry.points} <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>pts</span>
+                    <span className="display-score" style={{ fontSize: isFirst ? 22 : 18, color: 'var(--text-primary)' }}>
+                      {entry.points} <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>pts</span>
                     </span>
                   </div>
                 );
@@ -134,13 +134,13 @@ export const Leaderboard = memo(function Leaderboard({
                       key={entry.userId}
                       className={move === 'up' ? 'rank-row-up' : undefined}
                       style={{
-                        background: isMe ? 'rgba(183, 227, 106, 0.09)' : undefined,
+                        background: isMe ? 'rgba(255, 255, 255, 0.05)' : undefined,
                       }}
                     >
                       <td className="mono" style={{ fontWeight: 700, color: rankColor }}>
                         {entry.rank}
                         {move === 'up' && (
-                          <span aria-label="Rank up" style={{ marginLeft: 4, fontSize: 10, color: 'var(--accent-lime)' }}>
+                          <span aria-label="Rank up" style={{ marginLeft: 4, fontSize: 10, color: 'var(--team-mar)' }}>
                             ▲
                           </span>
                         )}
@@ -158,7 +158,7 @@ export const Leaderboard = memo(function Leaderboard({
                             style={{
                               marginLeft: 6,
                               fontSize: 10.5,
-                              color: 'var(--accent-lime)',
+                              color: 'var(--text-secondary)',
                             }}
                           >
                             (You)
@@ -167,7 +167,7 @@ export const Leaderboard = memo(function Leaderboard({
                       </td>
                       <td className="num">{entry.exactCount}</td>
                       <td className="num">{entry.predictions}</td>
-                      <td className="num" style={{ fontWeight: 700, color: 'var(--accent-lime)' }}>
+                      <td className="num" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
                         {entry.points}
                       </td>
                     </tr>
