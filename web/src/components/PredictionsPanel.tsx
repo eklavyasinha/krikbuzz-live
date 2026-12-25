@@ -165,7 +165,7 @@ export function PredictionsPanel({
               gap: 8,
               padding: '8px 12px',
               borderRadius: 8,
-              background: 'var(--bg-void)',
+              background: 'var(--surface-raised)',
               border: '1px solid var(--border-hairline)',
               fontSize: 13,
             }}
@@ -269,7 +269,7 @@ export function PredictionsPanel({
                     alignItems: 'center',
                     fontSize: 12.5,
                     padding: '6px 0',
-                    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+                    borderBottom: '1px solid var(--border-subtle)',
                   }}
                 >
                   <span>

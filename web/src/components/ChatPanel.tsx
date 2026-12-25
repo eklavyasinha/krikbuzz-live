@@ -121,7 +121,7 @@ export function ChatPanel({
           overflowY: 'auto',
           display: 'flex',
           flexDirection: 'column',
-          background: 'var(--surface-1)',
+          background: 'var(--surface-panel)',
         }}
       >
         {messages.length === 0 ? (
@@ -138,8 +138,8 @@ export function ChatPanel({
                 style={{
                   opacity: m.optimistic ? 0.6 : 1,
                   padding: '10px 16px',
-                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
-                  background: isMine ? 'rgba(255, 255, 255, 0.03)' : 'transparent',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  background: isMine ? '#FFF8F6' : 'transparent',
                   display: 'flex',
                   alignItems: 'flex-start',
                   gap: 10,

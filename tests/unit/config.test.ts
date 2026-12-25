@@ -10,7 +10,7 @@ describe('Environment configuration', () => {
       AI_COMMENTARY_MODELS: undefined,
     });
     expect(env.resolvedDbDriver).toBe('pglite');
-    expect(env.commentaryModelList).toEqual(['gemma-4-26b-a4b-it', 'gemma-4-31b-it']);
+    expect(env.commentaryModelList).toEqual(['gemma-4-26b-a4b-it']);
   });
 
   it('rejects missing DATABASE_URL in production', () => {

@@ -14,8 +14,8 @@ function cumulativeProgression(
 }
 
 function teamColorForName(battingTeam: string, teamAName?: string): string {
-  if (teamAName && battingTeam === teamAName) return '#36B6A0';
-  return battingTeam.includes('Mariners') ? '#36B6A0' : '#E8B84E';
+  if (teamAName && battingTeam === teamAName) return '#0E9594';
+  return battingTeam.includes('Mariners') ? '#0E9594' : '#D9930D';
 }
 
 export const MatchCharts = memo(function MatchCharts({
@@ -125,7 +125,7 @@ export const MatchCharts = memo(function MatchCharts({
               </span>
             )}
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-secondary)' }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#E36B6B' }} />
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--wicket-red)' }} />
               Wkt
             </span>
           </div>
@@ -151,7 +151,7 @@ export const MatchCharts = memo(function MatchCharts({
                         width: 6,
                         height: 6,
                         borderRadius: '50%',
-                        background: '#EF4444',
+                        background: 'var(--wicket-red)',
                       }}
                     />
                   )}
@@ -196,11 +196,12 @@ export const MatchCharts = memo(function MatchCharts({
                       minHeight: 26,
                       padding: '0 8px',
                       fontSize: 11,
+                      fontWeight: manhattanInn.innings === num ? 700 : 600,
                       background:
-                        manhattanInn.innings === num ? '#FAFAFA' : 'var(--surface-2)',
+                        manhattanInn.innings === num ? 'var(--accent-coral)' : 'var(--surface-raised)',
                       borderColor:
-                        manhattanInn.innings === num ? '#FAFAFA' : 'var(--border-hairline)',
-                      color: manhattanInn.innings === num ? '#0A0A0B' : 'var(--text-secondary)',
+                        manhattanInn.innings === num ? 'var(--accent-coral)' : 'var(--border-hairline)',
+                      color: manhattanInn.innings === num ? '#101828' : 'var(--text-secondary)',
                     }}
                     onClick={() => setSelectedInnings(num)}
                   >
@@ -227,10 +228,10 @@ export const MatchCharts = memo(function MatchCharts({
                     y1={y}
                     x2={W - PAD_R}
                     y2={y}
-                    stroke="rgba(255, 255, 255, 0.08)"
+                    stroke="#EAECF0"
                     strokeDasharray="3 3"
                   />
-                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#71717A">
+                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#667085">
                     {val}
                   </text>
                 </g>
@@ -247,7 +248,7 @@ export const MatchCharts = memo(function MatchCharts({
               const fill = teamColorForName(manhattanInn.battingTeam, teamAName);
               return (
                 <g key={ov.over}>
-                  <rect x={x} y={y} width={barW} height={barH} rx={2} fill={fill} opacity={0.9}>
+                  <rect x={x} y={y} width={barW} height={barH} rx={2} fill={fill}>
                     <title>{`Over ${ov.over}: ${ov.runs} runs, ${ov.wickets} wicket(s)`}</title>
                   </rect>
                   {Array.from({ length: ov.wickets }).map((_, wi) => (
@@ -256,9 +257,9 @@ export const MatchCharts = memo(function MatchCharts({
                       cx={x + barW / 2}
                       cy={Math.max(8, y - 6 - wi * 8)}
                       r={3.2}
-                      fill="#EF4444"
-                      stroke="#0A0A0B"
-                      strokeWidth="1"
+                      fill="#D92D20"
+                      stroke="#FFFFFF"
+                      strokeWidth="1.2"
                     />
                   ))}
                   {(ov.over === 1 || ov.over % 5 === 0 || ov.over === manhattanInn.overTotals.length) && (
@@ -267,7 +268,7 @@ export const MatchCharts = memo(function MatchCharts({
                       y={H - 8}
                       textAnchor="middle"
                       fontSize="9.5"
-                      fill="#71717A"
+                      fill="#667085"
                     >
                       {ov.over}
                     </text>
@@ -313,10 +314,10 @@ export const MatchCharts = memo(function MatchCharts({
                     y1={y}
                     x2={W - PAD_R}
                     y2={y}
-                    stroke="rgba(255, 255, 255, 0.08)"
+                    stroke="#EAECF0"
                     strokeDasharray="3 3"
                   />
-                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#71717A">
+                  <text x={PAD_L - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="#667085">
                     {val}
                   </text>
                 </g>
@@ -329,13 +330,14 @@ export const MatchCharts = memo(function MatchCharts({
                 y1={toY(target)}
                 x2={W - PAD_R}
                 y2={toY(target)}
-                stroke="rgba(255, 255, 255, 0.35)"
+                stroke="#98A2B3"
                 strokeDasharray="4 3"
               />
             )}
 
             {prog1.length > 0 && inn1 && (
               <polyline
+                className="worm-line-anim"
                 fill="none"
                 stroke={teamColorForName(inn1.battingTeam, teamAName)}
                 strokeWidth="2.2"
@@ -347,6 +349,7 @@ export const MatchCharts = memo(function MatchCharts({
 
             {prog2.length > 0 && inn2 && (
               <polyline
+                className="worm-line-anim"
                 fill="none"
                 stroke={teamColorForName(inn2.battingTeam, teamAName)}
                 strokeWidth="2.4"
@@ -364,9 +367,9 @@ export const MatchCharts = memo(function MatchCharts({
                     cx={toX(p.over)}
                     cy={toY(p.totalRuns)}
                     r={3.2}
-                    fill="#EF4444"
-                    stroke="#0A0A0B"
-                    strokeWidth="1"
+                    fill="#D92D20"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.2"
                   />
                 )
             )}
@@ -378,9 +381,9 @@ export const MatchCharts = memo(function MatchCharts({
                     cx={toX(p.over)}
                     cy={toY(p.totalRuns)}
                     r={3.2}
-                    fill="#EF4444"
-                    stroke="#0A0A0B"
-                    strokeWidth="1"
+                    fill="#D92D20"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.2"
                   />
                 )
             )}
@@ -392,7 +395,7 @@ export const MatchCharts = memo(function MatchCharts({
                 y={H - 8}
                 textAnchor="middle"
                 fontSize="9.5"
-                fill="#71717A"
+                fill="#667085"
               >
                 {ovTick} ov
               </text>

@@ -24,13 +24,13 @@ services:
       - key: AI_COMMENTARY_PROVIDER
         value: gemini
       - key: AI_COMMENTARY_MODELS
-        value: gemma-4-26b-a4b-it,gemma-4-31b-it
+        value: gemma-4-26b-a4b-it
       - key: AI_COMMENTARY_RPM
         value: "28"
       - key: AI_COMMENTARY_CONCURRENCY
         value: "4"
       - key: AI_COMMENTARY_TIMEOUT_MS
-        value: "12000"
+        value: "10000"
       - key: AI_GROQ_MODELS
         value: qwen/qwen3.8-27b,allam-2-7b,openai/gpt-oss-120b,openai/gpt-oss-20b
       - key: AI_GROQ_RPM
@@ -38,14 +38,24 @@ services:
       - key: AI_GROQ_TIMEOUT_MS
         value: "8000"
       - key: AI_GROQ_COMMENTARY_DAILY_PER_MODEL
-        value: "90"
+        value: "80"
+      - key: AI_CEREBRAS_MODELS
+        value: gpt-oss-120b,qwen-3.8-27b,inkling-2-small
+      - key: AI_CEREBRAS_RPM
+        value: "24"
+      - key: AI_CEREBRAS_TIMEOUT_MS
+        value: "8000"
+      - key: AI_CEREBRAS_COMMENTARY_DAILY_PER_MODEL
+        value: "1500"
       - key: AI_FLASH_COMMENTARY_MODELS
-        value: gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3-flash-preview
+        value: gemini-3.5-flash-lite,gemini-3-flash-preview
       - key: AI_FLASH_COMMENTARY_RPM
-        value: "12"
+        value: "14"
       - key: AI_FLASH_COMMENTARY_TIMEOUT_MS
         value: "9000"
-      - key: AI_FLASH_COMMENTARY_DAILY_PER_MODEL
+      - key: AI_FLASH_LITE_DAILY
+        value: "400"
+      - key: AI_FLASH_PREVIEW_DAILY
         value: "60"
       - key: AI_MODERATION_PROVIDER
         value: gemini
@@ -62,6 +72,8 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
+        sync: false
+      - key: CEREBRAS_API_KEY
         sync: false
       - key: CORS_ORIGIN
         sync: false

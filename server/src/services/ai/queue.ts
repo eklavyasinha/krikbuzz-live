@@ -1,4 +1,5 @@
 import { createLogger } from '../../utils/logger.js';
+import { OmniRouter, type OmniRouteModelCandidate } from './omniRouter.js';
 import type { BallImpactPriority, QuotaBudgetTracker } from './quotaBudget.js';
 
 const log = createLogger('ai:queue');
@@ -19,6 +20,16 @@ export interface QuotaQueueOptions {
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
   budgetTracker?: QuotaBudgetTracker;
+  circuitOpenThreshold?: number;
+  circuitBackoffsMs?: number[];
+}
+
+export interface QueuedTaskRunResult {
+  payload?: unknown;
+  inputTokens: number;
+  outputTokens: number;
+  latencyMs: number;
+  externalRemainingDaily?: number;
 }
 
 export interface QuotaStats {
@@ -28,48 +39,39 @@ export interface QuotaStats {
   droppedStale: number;
   droppedQueueFull: number;
   rateLimitedCount: number;
+  racedBalls: number;
+  parallelCallsDispatched: number;
   totalInputTokens: number;
   totalOutputTokens: number;
   totalLatencyMs: number;
+  totalWallLatencyMs: number;
   perModelSuccess: Record<string, number>;
   perModelFailure: Record<string, number>;
   perProviderSuccess: Record<string, number>;
   perProviderFailure: Record<string, number>;
 }
 
-interface QueuedTask {
+export interface QueuedTask {
   id: string;
   priority?: BallImpactPriority;
   isStale?: () => boolean;
-  run: (model: string, providerName: string) => Promise<{
-    inputTokens: number;
-    outputTokens: number;
-    latencyMs: number;
-  }>;
+  run: (model: string, providerName: string, signal: AbortSignal) => Promise<QueuedTaskRunResult>;
+  onWin?: (winner: { model: string; providerName: string; result: QueuedTaskRunResult }) => Promise<void>;
   onFallback: (reason: string) => Promise<void>;
 }
 
-interface PoolState {
+interface PoolRateState {
   providerName: string;
-  models: string[];
-  spreadLoadEvenly: boolean;
   minIntervalMs: number;
-  modelCursor: number;
   nextSlotAt: number;
-  modelCooldownUntil: Map<string, number>;
-  transientStreak: Map<string, number>;
-  lastFailureAt: Map<string, number>;
 }
 
-const DEFAULT_TRANSIENT_COOLDOWNS_MS = [0, 2_500, 8_000, 20_000];
-const RECOVERY_DECAY_MS = 60_000;
-
 export class QuotaAwareAiQueue {
-  private readonly pools: PoolState[];
+  readonly router: OmniRouter;
+  private readonly poolsByName = new Map<string, PoolRateState>();
   private readonly concurrency: number;
   private readonly maxQueueLength: number;
   private readonly retryBackoffMs: number;
-  private readonly transientCooldownsMs: number[];
   private readonly budgetTracker?: QuotaBudgetTracker;
   private readonly queue: QueuedTask[] = [];
   private activeWorkers = 0;
@@ -83,9 +85,12 @@ export class QuotaAwareAiQueue {
     droppedStale: 0,
     droppedQueueFull: 0,
     rateLimitedCount: 0,
+    racedBalls: 0,
+    parallelCallsDispatched: 0,
     totalInputTokens: 0,
     totalOutputTokens: 0,
     totalLatencyMs: 0,
+    totalWallLatencyMs: 0,
     perModelSuccess: {},
     perModelFailure: {},
     perProviderSuccess: {},
@@ -102,29 +107,39 @@ export class QuotaAwareAiQueue {
               models:
                 options.models && options.models.length > 0
                   ? options.models
-                  : ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
+                  : ['gemma-4-26b-a4b-it'],
               maxRpm: options.maxRpm ?? 28,
             },
           ];
 
-    this.pools = rawPools
+    const candidates: OmniRouteModelCandidate[] = [];
+    rawPools
       .filter((p) => p.models.length > 0)
-      .map((p) => ({
-        providerName: p.providerName,
-        models: p.models,
-        spreadLoadEvenly: Boolean(p.spreadLoadEvenly),
-        minIntervalMs: Math.max(50, Math.ceil(60_000 / Math.max(1, p.maxRpm))),
-        modelCursor: 0,
-        nextSlotAt: 0,
-        modelCooldownUntil: new Map<string, number>(),
-        transientStreak: new Map<string, number>(),
-        lastFailureAt: new Map<string, number>(),
-      }));
+      .forEach((p, poolIndex) => {
+        this.poolsByName.set(p.providerName, {
+          providerName: p.providerName,
+          minIntervalMs: Math.max(50, Math.ceil(60_000 / Math.max(1, p.maxRpm))),
+          nextSlotAt: 0,
+        });
+        for (const model of p.models) {
+          candidates.push({
+            providerName: p.providerName,
+            model,
+            poolIndex,
+            spreadLoadEvenly: Boolean(p.spreadLoadEvenly),
+          });
+        }
+      });
+
+    this.router = new OmniRouter(candidates, options.budgetTracker, {
+      circuitOpenThreshold: options.circuitOpenThreshold,
+      circuitBackoffsMs: options.circuitBackoffsMs,
+      transientStepsMs: options.transientCooldownsMs,
+    });
 
     this.concurrency = Math.max(1, options.concurrency);
     this.maxQueueLength = options.maxQueueLength ?? 60;
-    this.retryBackoffMs = options.retryBackoffMs ?? 1_500;
-    this.transientCooldownsMs = options.transientCooldownsMs ?? DEFAULT_TRANSIENT_COOLDOWNS_MS;
+    this.retryBackoffMs = options.retryBackoffMs ?? 1_200;
     this.budgetTracker = options.budgetTracker;
   }
 
@@ -147,94 +162,6 @@ export class QuotaAwareAiQueue {
     this.pump();
   }
 
-  private getEffectiveStreak(pool: PoolState, model: string, now: number): number {
-    const streak = pool.transientStreak.get(model) ?? 0;
-    if (streak === 0) return 0;
-    const failedAt = pool.lastFailureAt.get(model) ?? 0;
-    if (now - failedAt > RECOVERY_DECAY_MS) {
-      const decayed = Math.floor(streak / 2);
-      pool.transientStreak.set(model, decayed);
-      return decayed;
-    }
-    return streak;
-  }
-
-  private pickModelFromPool(
-    pool: PoolState,
-    now: number,
-    opts?: { excludeKeys?: Set<string>; preferDifferentFrom?: string; priority?: BallImpactPriority }
-  ): string | null {
-    const priority = opts?.priority ?? 'normal';
-    const eligible: Array<{ model: string; idx: number; streak: number; dailyAttempts: number }> = [];
-    for (let i = 0; i < pool.models.length; i++) {
-      const idx = (pool.modelCursor + i) % pool.models.length;
-      const candidate = pool.models[idx]!;
-      if (opts?.excludeKeys?.has(`${pool.providerName}:${candidate}`)) continue;
-      if (this.budgetTracker && !this.budgetTracker.canAttempt(pool.providerName, candidate, priority, now)) {
-        continue;
-      }
-      const cooldownUntil = pool.modelCooldownUntil.get(candidate) ?? 0;
-      if (cooldownUntil <= now) {
-        eligible.push({
-          model: candidate,
-          idx,
-          streak: this.getEffectiveStreak(pool, candidate, now),
-          dailyAttempts: this.budgetTracker?.getTodayAttempts(pool.providerName, candidate, now) ?? 0,
-        });
-      }
-    }
-
-    if (eligible.length === 0) return null;
-
-    // Prefer healthiest models; within evenly-spread failover pools also pick lowest daily usage first
-    eligible.sort((a, b) =>
-      a.streak !== b.streak
-        ? a.streak - b.streak
-        : pool.spreadLoadEvenly
-          ? a.dailyAttempts - b.dailyAttempts
-          : 0
-    );
-    let chosen = eligible[0]!;
-    if (opts?.preferDifferentFrom && chosen.model === opts.preferDifferentFrom) {
-      const healthyAlt = eligible.find(
-        (e) => e.model !== opts.preferDifferentFrom && e.streak <= chosen.streak + 1
-      );
-      if (healthyAlt) {
-        chosen = healthyAlt;
-      }
-    }
-    pool.modelCursor = (chosen.idx + 1) % pool.models.length;
-    return chosen.model;
-  }
-
-  private pickCandidate(
-    now: number,
-    opts?: {
-      excludeProvider?: string;
-      excludeKeys?: Set<string>;
-      preferDifferentKey?: string;
-      priority?: BallImpactPriority;
-    }
-  ): { pool: PoolState; model: string } | null {
-    for (const pool of this.pools) {
-      if (opts?.excludeProvider && pool.providerName === opts.excludeProvider) continue;
-      const preferPrefix = `${pool.providerName}:`;
-      const preferDifferentFrom =
-        opts?.preferDifferentKey?.startsWith(preferPrefix)
-          ? opts.preferDifferentKey.slice(preferPrefix.length)
-          : undefined;
-      const model = this.pickModelFromPool(pool, now, {
-        excludeKeys: opts?.excludeKeys,
-        preferDifferentFrom,
-        priority: opts?.priority,
-      });
-      if (model) {
-        return { pool, model };
-      }
-    }
-    return null;
-  }
-
   private async sleepCancellable(ms: number): Promise<void> {
     if (ms <= 0 || this.stopped) return;
     await new Promise<void>((resolve) => {
@@ -248,81 +175,55 @@ export class QuotaAwareAiQueue {
     });
   }
 
-  private async reserveRateSlot(pool: PoolState): Promise<void> {
+  private peekSlotWaitMs(providerName: string, now = Date.now()): number {
+    const pool = this.poolsByName.get(providerName);
+    if (!pool) return 0;
+    return Math.max(0, pool.nextSlotAt - now);
+  }
+
+  private tryReserveSlotWithin(providerName: string, maxWaitMs: number): { reserved: boolean; waitMs: number } {
+    const pool = this.poolsByName.get(providerName);
+    if (!pool) return { reserved: true, waitMs: 0 };
     const now = Date.now();
+    const waitMs = Math.max(0, pool.nextSlotAt - now);
+    if (waitMs > maxWaitMs) {
+      return { reserved: false, waitMs };
+    }
     const target = Math.max(now, pool.nextSlotAt);
     pool.nextSlotAt = target + pool.minIntervalMs;
-    const waitMs = target - now;
-    if (waitMs > 0) {
-      await this.sleepCancellable(waitMs);
-    }
+    return { reserved: true, waitMs };
   }
 
-  private recordFailure(pool: PoolState, model: string, err: unknown): 'rate_limit' | 'transient' | 'other' {
+  private recordAttemptFailure(providerName: string, model: string, err: unknown): 'rate_limit' | 'transient' | 'other' {
     this.stats.perModelFailure[model] = (this.stats.perModelFailure[model] ?? 0) + 1;
-    this.stats.perProviderFailure[pool.providerName] =
-      (this.stats.perProviderFailure[pool.providerName] ?? 0) + 1;
-    const message = err instanceof Error ? err.message : String(err);
-    const now = Date.now();
-
-    if (/404|model_not_found|does not exist/i.test(message)) {
-      pool.modelCooldownUntil.set(model, now + 3_600_000);
-      return 'other';
-    }
-
-    if (/429|quota|rate.?limit|resource_exhausted/i.test(message)) {
+    this.stats.perProviderFailure[providerName] =
+      (this.stats.perProviderFailure[providerName] ?? 0) + 1;
+    const kind = this.router.recordFailure(providerName, model, err);
+    if (kind === 'rate_limit') {
       this.stats.rateLimitedCount += 1;
-      const isDailyExhausted = /RPD_EXHAUSTED|requests per day|tokens per day|\bper day\b|\bRPD\b/i.test(
-        message
-      );
-      this.budgetTracker?.recordRateLimit(pool.providerName, model, isDailyExhausted, 'commentary', now);
-      if (isDailyExhausted) {
-        const nextUtcMidnight = Date.UTC(
-          new Date(now).getUTCFullYear(),
-          new Date(now).getUTCMonth(),
-          new Date(now).getUTCDate() + 1,
-          0,
-          0,
-          30
-        );
-        pool.modelCooldownUntil.set(model, Math.min(nextUtcMidnight, now + 6 * 3_600_000));
-      } else {
-        pool.modelCooldownUntil.set(model, now + 60_000);
-      }
-      return 'rate_limit';
     }
-
-    if (/502|503|504|unavailable|deadline_exceeded|timeout|empty response|failed factual validation/i.test(message)) {
-      this.budgetTracker?.recordTransientError(pool.providerName, model, 'commentary', now);
-      const nextStreak = this.getEffectiveStreak(pool, model, now) + 1;
-      pool.transientStreak.set(model, nextStreak);
-      pool.lastFailureAt.set(model, now);
-      const cooldownIdx = Math.min(this.transientCooldownsMs.length - 1, nextStreak - 1);
-      const cooldownMs = this.transientCooldownsMs[cooldownIdx] ?? 0;
-      if (cooldownMs > 0) {
-        pool.modelCooldownUntil.set(model, now + cooldownMs);
-      }
-      return 'transient';
-    }
-
-    return 'other';
+    return kind;
   }
 
-  private recordSuccess(
-    pool: PoolState,
+  private recordAttemptSuccess(
+    providerName: string,
     model: string,
-    metrics: { inputTokens: number; outputTokens: number; latencyMs: number }
+    result: QueuedTaskRunResult,
+    wallElapsedMs: number
   ): void {
-    pool.transientStreak.set(model, 0);
-    pool.modelCooldownUntil.delete(model);
-    this.budgetTracker?.recordSuccess(pool.providerName, model, 'commentary');
+    this.router.recordSuccess(providerName, model, result.latencyMs);
+    this.budgetTracker?.recordSuccess(providerName, model, 'commentary');
+    if (result.externalRemainingDaily !== undefined) {
+      this.budgetTracker?.syncExternalRemaining(providerName, model, result.externalRemainingDaily);
+    }
     this.stats.completedAi += 1;
-    this.stats.totalInputTokens += metrics.inputTokens;
-    this.stats.totalOutputTokens += metrics.outputTokens;
-    this.stats.totalLatencyMs += metrics.latencyMs;
+    this.stats.totalInputTokens += result.inputTokens;
+    this.stats.totalOutputTokens += result.outputTokens;
+    this.stats.totalLatencyMs += result.latencyMs;
+    this.stats.totalWallLatencyMs += wallElapsedMs;
     this.stats.perModelSuccess[model] = (this.stats.perModelSuccess[model] ?? 0) + 1;
-    this.stats.perProviderSuccess[pool.providerName] =
-      (this.stats.perProviderSuccess[pool.providerName] ?? 0) + 1;
+    this.stats.perProviderSuccess[providerName] =
+      (this.stats.perProviderSuccess[providerName] ?? 0) + 1;
   }
 
   private pump(): void {
@@ -336,18 +237,118 @@ export class QuotaAwareAiQueue {
     }
   }
 
-  private getEarliestCooldownMs(now: number): number | null {
-    let earliest: number | null = null;
-    for (const pool of this.pools) {
-      for (const m of pool.models) {
-        const until = pool.modelCooldownUntil.get(m) ?? 0;
-        const rem = Math.max(0, until - now);
-        if (earliest === null || rem < earliest) {
-          earliest = rem;
-        }
-      }
+  /**
+   * Fires 1-3 healthy racers in parallel, resolving immediately with the first valid success
+   * and aborting/ignoring all slower sibling attempts without duplicate DB writes.
+   */
+  private async raceCandidates(
+    task: QueuedTask,
+    candidates: Array<{ providerName: string; model: string; isHalfOpenProbe: boolean }>,
+    wallStartedAt: number
+  ): Promise<{ won: true } | { won: false; hadTransient: boolean }> {
+    if (candidates.length === 0) {
+      return { won: false, hadTransient: false };
     }
-    return earliest;
+
+    if (candidates.length > 1) {
+      this.stats.racedBalls += 1;
+    }
+
+    const controllers = candidates.map(() => new AbortController());
+    let winnerClaimed = false;
+    let hadTransient = false;
+
+    const releaseAllProbesExcept = (winnerIdx?: number) => {
+      candidates.forEach((c, idx) => {
+        if (idx !== winnerIdx && c.isHalfOpenProbe) {
+          this.router.releaseProbeIfUnfinished(c.providerName, c.model);
+        }
+      });
+    };
+
+    const runOne = async (idx: number) => {
+      const cand = candidates[idx]!;
+      const controller = controllers[idx]!;
+      const maxSlotWaitMs = task.priority === 'high' ? 3_500 : 2_000;
+      const slot = this.tryReserveSlotWithin(cand.providerName, maxSlotWaitMs);
+      if (!slot.reserved) {
+        if (cand.isHalfOpenProbe) {
+          this.router.releaseProbeIfUnfinished(cand.providerName, cand.model);
+        }
+        throw new Error('RPM slot busy');
+      }
+      if (slot.waitMs > 0) {
+        await this.sleepCancellable(slot.waitMs);
+      }
+      if (this.stopped || winnerClaimed || controller.signal.aborted || task.isStale?.()) {
+        if (cand.isHalfOpenProbe) {
+          this.router.releaseProbeIfUnfinished(cand.providerName, cand.model);
+        }
+        throw new Error('Cancelled before dispatch');
+      }
+
+      this.stats.parallelCallsDispatched += 1;
+      this.budgetTracker?.recordAttemptStart(cand.providerName, cand.model, 'commentary');
+
+      try {
+        const result = await task.run(cand.model, cand.providerName, controller.signal);
+        return { idx, cand, result };
+      } catch (err) {
+        // Never penalize a healthy model merely aborted after another racer won first
+        const cancelledByRaceWin = winnerClaimed || controller.signal.aborted;
+        if (!cancelledByRaceWin) {
+          const kind = this.recordAttemptFailure(cand.providerName, cand.model, err);
+          if (kind === 'transient') hadTransient = true;
+        } else if (cand.isHalfOpenProbe) {
+          this.router.releaseProbeIfUnfinished(cand.providerName, cand.model);
+        }
+        throw err;
+      }
+    };
+
+    try {
+      const racePromise = new Promise<{
+        idx: number;
+        cand: { providerName: string; model: string; isHalfOpenProbe: boolean };
+        result: QueuedTaskRunResult;
+      }>((resolve, reject) => {
+        let failures = 0;
+        candidates.forEach((_, idx) => {
+          void runOne(idx).then(
+            (winner) => {
+              if (winnerClaimed) return;
+              winnerClaimed = true;
+              controllers.forEach((ctrl, otherIdx) => {
+                if (otherIdx !== winner.idx) ctrl.abort();
+              });
+              releaseAllProbesExcept(winner.idx);
+              resolve(winner);
+            },
+            (err) => {
+              failures += 1;
+              if (!winnerClaimed && failures >= candidates.length) {
+                reject(err);
+              }
+            }
+          );
+        });
+      });
+
+      const winner = await racePromise;
+      const wallElapsed = Date.now() - wallStartedAt;
+      this.recordAttemptSuccess(winner.cand.providerName, winner.cand.model, winner.result, wallElapsed);
+      if (task.onWin) {
+        await task.onWin({
+          model: winner.cand.model,
+          providerName: winner.cand.providerName,
+          result: winner.result,
+        });
+      }
+      return { won: true };
+    } catch {
+      releaseAllProbesExcept();
+      return { won: false, hadTransient };
+    }
   }
 
   private async executeTask(task: QueuedTask): Promise<void> {
@@ -358,143 +359,54 @@ export class QuotaAwareAiQueue {
       return;
     }
 
+    const wallStarted = Date.now();
     const priority = task.priority ?? 'normal';
-    let candidate = this.pickCandidate(Date.now(), { priority });
-    if (!candidate) {
-      const waitMs = this.getEarliestCooldownMs(Date.now());
-      if (waitMs !== null && waitMs > 0 && waitMs <= 10_000) {
-        await this.sleepCancellable(waitMs + 50);
-        if (!this.stopped && !task.isStale?.()) {
-          candidate = this.pickCandidate(Date.now(), { priority });
-        }
-      }
-    }
-    if (!candidate) {
+    const initialCandidates = this.router.selectRaceCandidates(priority, Date.now());
+
+    // Filter out candidates whose RPM bucket wait is bloated (>3s) if we already have an immediate racer
+    const immediateReady = initialCandidates.filter((c) => this.peekSlotWaitMs(c.providerName) <= 3_000);
+    const chosenRacers = immediateReady.length > 0 ? immediateReady : initialCandidates.slice(0, 1);
+
+    if (chosenRacers.length === 0) {
       this.stats.fallbackUsed += 1;
-      await task.onFallback('budget_or_cooldown');
+      await task.onFallback('budget_or_circuit_open');
       return;
     }
 
-    await this.reserveRateSlot(candidate.pool);
+    const triedKeys = new Set(chosenRacers.map((c) => `${c.providerName}:${c.model}`));
+    const firstRace = await this.raceCandidates(task, chosenRacers, wallStarted);
+    if (firstRace.won) {
+      return;
+    }
+
     if (this.stopped || task.isStale?.()) {
       this.stats.droppedStale += 1;
       this.stats.fallbackUsed += 1;
-      await task.onFallback('stale_after_wait');
+      await task.onFallback('stale_after_race');
       return;
     }
 
-    const triedKeys = new Set<string>([`${candidate.pool.providerName}:${candidate.model}`]);
-    this.budgetTracker?.recordAttemptStart(candidate.pool.providerName, candidate.model, 'commentary');
+    // Key moments get one backup hop on remaining untried healthy pool/model; routine drops fast to fallback unless transient single-call retry
+    const backup = this.router.selectRaceCandidates(priority, Date.now(), {
+      excludeKeys: triedKeys,
+      forceCount: 1,
+    });
 
-    try {
-      const metrics = await task.run(candidate.model, candidate.pool.providerName);
-      this.recordSuccess(candidate.pool, candidate.model, metrics);
-    } catch (err) {
-      const failureKind = this.recordFailure(candidate.pool, candidate.model, err);
-
-      if (this.stopped || task.isStale?.()) {
-        this.stats.droppedStale += 1;
-        this.stats.fallbackUsed += 1;
-        await task.onFallback('stale_before_retry');
-        return;
+    if (backup.length > 0 && (priority === 'high' || firstRace.hadTransient)) {
+      if (firstRace.hadTransient && this.retryBackoffMs > 0 && this.peekSlotWaitMs(backup[0]!.providerName) === 0) {
+        const jitter = Math.floor(Math.random() * Math.min(400, this.retryBackoffMs * 0.4));
+        await this.sleepCancellable(Math.min(700, this.retryBackoffMs) + jitter);
       }
-
-      // 1. Prefer immediate cross-provider failover (e.g. Gemini Gemma -> Groq -> Flash) without sleeping on backoff
-      let retryCandidate = this.pickCandidate(Date.now(), {
-        excludeProvider: candidate.pool.providerName,
-        excludeKeys: triedKeys,
-        priority,
-      });
-
-      // 2. If no healthy alternate provider is eligible for this priority/budget, wait transient backoff and retry
-      if (!retryCandidate) {
-        if (failureKind === 'transient' && this.retryBackoffMs > 0) {
-          const jitter = Math.floor(Math.random() * Math.min(600, this.retryBackoffMs * 0.5));
-          await this.sleepCancellable(this.retryBackoffMs + jitter);
-        }
-
-        if (this.stopped || task.isStale?.()) {
-          this.stats.droppedStale += 1;
-          this.stats.fallbackUsed += 1;
-          await task.onFallback('stale_before_retry');
+      if (!this.stopped && !task.isStale?.()) {
+        const secondTry = await this.raceCandidates(task, backup, wallStarted);
+        if (secondTry.won) {
           return;
         }
-
-        if (failureKind === 'transient') {
-          retryCandidate = this.pickCandidate(Date.now(), {
-            preferDifferentKey: `${candidate.pool.providerName}:${candidate.model}`,
-            priority,
-          });
-        } else {
-          retryCandidate = this.pickCandidate(Date.now(), { excludeKeys: triedKeys, priority });
-        }
-        if (
-          !retryCandidate &&
-          failureKind === 'transient' &&
-          (!this.budgetTracker ||
-            this.budgetTracker.canAttempt(candidate.pool.providerName, candidate.model, priority))
-        ) {
-          retryCandidate = candidate;
-        }
       }
-
-      if (retryCandidate && !this.stopped && !task.isStale?.()) {
-        triedKeys.add(`${retryCandidate.pool.providerName}:${retryCandidate.model}`);
-        await this.reserveRateSlot(retryCandidate.pool);
-        if (this.stopped || task.isStale?.()) {
-          this.stats.droppedStale += 1;
-          this.stats.fallbackUsed += 1;
-          await task.onFallback('stale_after_retry_wait');
-          return;
-        }
-
-        this.budgetTracker?.recordAttemptStart(
-          retryCandidate.pool.providerName,
-          retryCandidate.model,
-          'commentary'
-        );
-
-        try {
-          const retryMetrics = await task.run(
-            retryCandidate.model,
-            retryCandidate.pool.providerName
-          );
-          this.recordSuccess(retryCandidate.pool, retryCandidate.model, retryMetrics);
-          return;
-        } catch (retryErr) {
-          this.recordFailure(retryCandidate.pool, retryCandidate.model, retryErr);
-
-          // 3. Last-resort hop to an untried model/provider (e.g. Pool 2 Groq -> Pool 3 Flash) on high-priority balls
-          if (this.pools.length > 1 && !this.stopped && !task.isStale?.()) {
-            const thirdCandidate = this.pickCandidate(Date.now(), {
-              excludeProvider: candidate.pool.providerName,
-              excludeKeys: triedKeys,
-              priority,
-            });
-            if (thirdCandidate) {
-              await this.reserveRateSlot(thirdCandidate.pool);
-              if (!this.stopped && !task.isStale?.()) {
-                this.budgetTracker?.recordAttemptStart(
-                  thirdCandidate.pool.providerName,
-                  thirdCandidate.model,
-                  'commentary'
-                );
-                try {
-                  const m3 = await task.run(thirdCandidate.model, thirdCandidate.pool.providerName);
-                  this.recordSuccess(thirdCandidate.pool, thirdCandidate.model, m3);
-                  return;
-                } catch (e3) {
-                  this.recordFailure(thirdCandidate.pool, thirdCandidate.model, e3);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      this.stats.fallbackUsed += 1;
-      await task.onFallback('ai_error');
     }
+
+    this.stats.fallbackUsed += 1;
+    await task.onFallback('ai_error');
   }
 
   async waitForIdle(maxWaitMs = 30_000): Promise<void> {

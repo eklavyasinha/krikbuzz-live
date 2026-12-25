@@ -138,177 +138,179 @@ export const Scoreboard = memo(function Scoreboard({
       className={`broadcast-hero${wicketFlash ? ' broadcast-hero--wicket' : ''}`}
       aria-label="Live match broadcast scoreboard"
     >
-      <div className="hero-stage">
-        <h1 className="sr-only">
-          {match.teams[0].name} ({match.teams[0].shortName}) vs {match.teams[1].name} (
-          {match.teams[1].shortName})
-        </h1>
+      <div className="hero-broadcast-block">
+        <div className="hero-stage">
+          <h1 className="sr-only">
+            {match.teams[0].name} ({match.teams[0].shortName}) vs {match.teams[1].name} (
+            {match.teams[1].shortName})
+          </h1>
 
-        {/* Clean Top Meta Row */}
-        <div className="hero-topbar">
-          <div className="hero-match-meta">
-            <span style={{ color: 'var(--text-secondary)' }}>Krikbuzz T20</span>
-            <span>·</span>
-            <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>
-              Cycle #{match.cycle}
+          {/* Clean Top Meta Row */}
+          <div className="hero-topbar">
+            <div className="hero-match-meta">
+              <span style={{ color: '#D0D5DD' }}>Krikbuzz T20</span>
+              <span>·</span>
+              <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>
+                Cycle #{match.cycle}
+              </span>
+            </div>
+
+            <span className={`status-pill${match.status === 'live' ? ' status-pill--live' : ' status-pill--hero-neutral'}`}>
+              {match.status === 'live' && <span className="status-dot status-dot--live" aria-hidden="true" />}
+              {statusText}
             </span>
           </div>
 
-          <span className={`status-pill${match.status === 'live' ? ' status-pill--live' : ''}`}>
-            {match.status === 'live' && <span className="status-dot status-dot--live" aria-hidden="true" />}
-            {statusText}
-          </span>
-        </div>
+          {/* Symmetric Team Flanks + Dominant Condensed Score Center */}
+          <div className="hero-center-band">
+            <div className="hero-team-wing">
+              <span className="team-shield team-shield--mar" aria-hidden="true">
+                {match.teams[0].shortName}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="hero-team-name">{match.teams[0].name}</div>
+                <div
+                  className="hero-team-role mono"
+                  style={{
+                    color: teamABatting && match.status === 'live' ? 'var(--team-mar)' : '#98A2B3',
+                    fontWeight: teamABatting && match.status === 'live' ? 700 : 500,
+                  }}
+                >
+                  {teamRoleLabel(match.teams[0].name, teamABatting)}
+                </div>
+              </div>
+            </div>
 
-        {/* Symmetric Team Flanks + Dominant Condensed Score Center */}
-        <div className="hero-center-band">
-          <div className="hero-team-wing">
-            <span className="team-shield team-shield--mar" aria-hidden="true">
-              {match.teams[0].shortName}
-            </span>
-            <div style={{ minWidth: 0 }}>
-              <div className="hero-team-name">{match.teams[0].name}</div>
+            <div className="hero-score-core">
               <div
-                className="hero-team-role mono"
                 style={{
-                  color: teamABatting && match.status === 'live' ? 'var(--team-mar)' : 'var(--text-muted)',
-                  fontWeight: teamABatting && match.status === 'live' ? 700 : 500,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.09em',
+                  color: '#98A2B3',
                 }}
               >
-                {teamRoleLabel(match.teams[0].name, teamABatting)}
+                {battingTeamName}
+              </div>
+              <div className="display-score score-figures tabular" data-testid="live-score">
+                <span key={`${match.score.runs}-${match.score.wickets}`} style={{ display: 'inline-block' }}>
+                  {match.score.runs}/{match.score.wickets}
+                </span>
+              </div>
+              <div className="hero-score-subline mono tabular" data-testid="live-overs">
+                <strong style={{ color: '#FFFFFF' }}>{match.score.overs} ov</strong>
+                <span style={{ color: '#98A2B3' }}>·</span>
+                <span>CRR {match.score.runRate.toFixed(2)}</span>
+              </div>
+            </div>
+
+            <div className="hero-team-wing hero-team-wing--right">
+              <span className="team-shield team-shield--blz" aria-hidden="true">
+                {match.teams[1].shortName}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="hero-team-name">{match.teams[1].name}</div>
+                <div
+                  className="hero-team-role mono"
+                  style={{
+                    color: teamBBatting && match.status === 'live' ? 'var(--team-blz)' : '#98A2B3',
+                    fontWeight: teamBBatting && match.status === 'live' ? 700 : 500,
+                  }}
+                >
+                  {teamRoleLabel(match.teams[1].name, teamBBatting)}
+                </div>
               </div>
             </div>
           </div>
-
-          <div className="hero-score-core">
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                letterSpacing: '0.09em',
-                color: 'var(--text-muted)',
-              }}
-            >
-              {battingTeamName}
-            </div>
-            <div className="display-score score-figures tabular" data-testid="live-score">
-              <span key={`${match.score.runs}-${match.score.wickets}`} style={{ display: 'inline-block' }}>
-                {match.score.runs}/{match.score.wickets}
-              </span>
-            </div>
-            <div className="hero-score-subline mono tabular" data-testid="live-overs">
-              <strong style={{ color: 'var(--text-primary)' }}>{match.score.overs} ov</strong>
-              <span style={{ color: 'var(--text-muted)' }}>·</span>
-              <span>CRR {match.score.runRate.toFixed(2)}</span>
-            </div>
-          </div>
-
-          <div className="hero-team-wing hero-team-wing--right">
-            <span className="team-shield team-shield--blz" aria-hidden="true">
-              {match.teams[1].shortName}
-            </span>
-            <div style={{ minWidth: 0 }}>
-              <div className="hero-team-name">{match.teams[1].name}</div>
-              <div
-                className="hero-team-role mono"
-                style={{
-                  color: teamBBatting && match.status === 'live' ? 'var(--team-blz)' : 'var(--text-muted)',
-                  fontWeight: teamBBatting && match.status === 'live' ? 700 : 500,
-                }}
-              >
-                {teamRoleLabel(match.teams[1].name, teamBBatting)}
-              </div>
-            </div>
-          </div>
         </div>
-      </div>
 
-      {/* Broadcast Lower-Third Chase / Telemetry Ribbon */}
-      <div className="lower-third-bar tabular">
-        {completedSummary ? (
-          <>
-            <div className="lower-third-item">
-              <span className="display-caps" style={{ color: 'var(--text-primary)', fontSize: 13 }}>
-                {completedSummary}
-              </span>
-            </div>
-            <div className="lower-third-item mono" style={{ color: 'var(--text-secondary)' }}>
-              Target {match.target} · Final {match.score.runs}/{match.score.wickets} ({match.score.overs})
-            </div>
-          </>
-        ) : match.target !== null &&
-        scorecard &&
-        scorecard.requiredRuns !== null &&
-        scorecard.ballsRemaining !== null ? (
-          <>
-            <div className="lower-third-item">
-              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-secondary)' }}>
-                Target {match.target}
-              </span>
-              <span style={{ color: 'var(--text-muted)' }}>·</span>
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                Need {scorecard.requiredRuns} off {scorecard.ballsRemaining} balls
-              </span>
-            </div>
-            <div className="lower-third-item mono" style={{ color: 'var(--text-secondary)' }}>
-              {scorecard.requiredRunRate !== null && (
-                <span>
-                  RRR <strong style={{ color: 'var(--text-primary)' }}>{scorecard.requiredRunRate.toFixed(2)}</strong>
+        {/* Broadcast Lower-Third Chase / Telemetry Ribbon */}
+        <div className="lower-third-bar tabular">
+          {completedSummary ? (
+            <>
+              <div className="lower-third-item">
+                <span className="display-caps" style={{ color: '#FFFFFF', fontSize: 13 }}>
+                  {completedSummary}
                 </span>
-              )}
-              {scorecard.currentPartnership && (
-                <span>
-                  · P&apos;ship{' '}
-                  <strong style={{ color: 'var(--text-primary)' }}>
-                    {scorecard.currentPartnership.runs}({scorecard.currentPartnership.balls})
-                  </strong>
+              </div>
+              <div className="lower-third-item mono" style={{ color: '#D0D5DD' }}>
+                Target {match.target} · Final {match.score.runs}/{match.score.wickets} ({match.score.overs})
+              </div>
+            </>
+          ) : match.target !== null &&
+          scorecard &&
+          scorecard.requiredRuns !== null &&
+          scorecard.ballsRemaining !== null ? (
+            <>
+              <div className="lower-third-item">
+                <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: '#98A2B3' }}>
+                  Target {match.target}
                 </span>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="lower-third-item">
-              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-secondary)' }}>
-                1st Innings
-              </span>
-              {projAtCrr !== null && (
-                <>
-                  <span style={{ color: 'var(--text-muted)' }}>·</span>
-                  <span className="mono" style={{ color: 'var(--text-secondary)' }}>
-                    Proj @ CRR <strong style={{ color: 'var(--text-primary)' }}>{projAtCrr}</strong>
+                <span style={{ color: '#98A2B3' }}>·</span>
+                <span className="mono" style={{ fontWeight: 700, color: '#FFFFFF' }}>
+                  Need {scorecard.requiredRuns} off {scorecard.ballsRemaining} balls
+                </span>
+              </div>
+              <div className="lower-third-item mono" style={{ color: '#D0D5DD' }}>
+                {scorecard.requiredRunRate !== null && (
+                  <span>
+                    RRR <strong style={{ color: '#FFFFFF' }}>{scorecard.requiredRunRate.toFixed(2)}</strong>
                   </span>
-                </>
-              )}
-            </div>
-            <div className="lower-third-item mono" style={{ color: 'var(--text-secondary)' }}>
-              {scorecard?.currentPartnership ? (
-                <span>
-                  P&apos;ship{' '}
-                  <strong style={{ color: 'var(--text-primary)' }}>
-                    {scorecard.currentPartnership.runs}({scorecard.currentPartnership.balls})
-                  </strong>
+                )}
+                {scorecard.currentPartnership && (
+                  <span>
+                    · P&apos;ship{' '}
+                    <strong style={{ color: '#FFFFFF' }}>
+                      {scorecard.currentPartnership.runs}({scorecard.currentPartnership.balls})
+                    </strong>
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="lower-third-item">
+                <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: '#98A2B3' }}>
+                  1st Innings
                 </span>
-              ) : (
-                <span>T20 20 overs</span>
-              )}
-              {scorecard?.lastWicket && (
-                <span className="hide-mobile-inline">
-                  · Last wkt {scorecard.lastWicket.batter} {scorecard.lastWicket.runs}({scorecard.lastWicket.ballsFaced})
-                </span>
-              )}
-            </div>
-          </>
-        )}
+                {projAtCrr !== null && (
+                  <>
+                    <span style={{ color: '#98A2B3' }}>·</span>
+                    <span className="mono" style={{ color: '#D0D5DD' }}>
+                      Proj @ CRR <strong style={{ color: '#FFFFFF' }}>{projAtCrr}</strong>
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="lower-third-item mono" style={{ color: '#D0D5DD' }}>
+                {scorecard?.currentPartnership ? (
+                  <span>
+                    P&apos;ship{' '}
+                    <strong style={{ color: '#FFFFFF' }}>
+                      {scorecard.currentPartnership.runs}({scorecard.currentPartnership.balls})
+                    </strong>
+                  </span>
+                ) : (
+                  <span>T20 20 overs</span>
+                )}
+                {scorecard?.lastWicket && (
+                  <span className="hide-mobile-inline">
+                    · Last wkt {scorecard.lastWicket.batter} {scorecard.lastWicket.runs}({scorecard.lastWicket.ballsFaced})
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Honest Estimate Win Probability Bar */}
+      {/* Honest Estimate Win Probability Bar on White */}
       {winProb && (
         <div className="win-prob-band" aria-label="Estimated win probability">
           <div className="win-prob-labels tabular">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
-              <span className="mono" style={{ color: 'var(--team-mar)' }}>
+              <span className="mono" style={{ color: 'var(--team-mar-text)' }}>
                 {match.teams[0].shortName} {winProb.teamA}%
               </span>
             </span>
@@ -320,7 +322,7 @@ export const Scoreboard = memo(function Scoreboard({
               Win Probability (Est.)
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
-              <span className="mono" style={{ color: 'var(--team-blz)' }}>
+              <span className="mono" style={{ color: 'var(--team-blz-text)' }}>
                 {winProb.teamB}% {match.teams[1].shortName}
               </span>
             </span>

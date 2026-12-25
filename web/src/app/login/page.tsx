@@ -65,7 +65,7 @@ export default function LoginPage() {
               >
                 Every ball, every over, live.
               </h1>
-              <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <p style={{ margin: 0, fontSize: 14, color: '#D0D5DD', lineHeight: 1.55 }}>
                 Step back into the commentary box with synchronized predictions, moderated chat,
                 and verified ball-by-ball statistics.
               </p>
@@ -73,7 +73,7 @@ export default function LoginPage() {
 
             <ul className="auth-feature-list">
               <li className="auth-feature-item">
-                <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 700 }}>01</span>
+                <span className="mono" style={{ color: 'var(--accent-coral)', fontWeight: 700 }}>01</span>
                 <span>Lock next-over scoring predictions before the first delivery is bowled.</span>
               </li>
               <li className="auth-feature-item">

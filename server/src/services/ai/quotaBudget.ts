@@ -14,6 +14,14 @@ export interface ModelQuotaSpec {
   hourlyCap?: number;
   minDailyBuffer?: number;
   allowedPriorities: 'all' | 'high_only';
+  allowRoutineSurplus?: boolean;
+}
+
+export interface ModelHeadroomInfo {
+  dailyExhausted: boolean;
+  remainingDaily: number | null;
+  remainingDailyFraction: number;
+  isTightForRoutine: boolean;
 }
 
 interface RuntimeCounters {
@@ -130,6 +138,73 @@ export class QuotaBudgetTracker {
     return this.getOrCreateCounter(provider, model, nowMs).attempts;
   }
 
+  getModelHeadroom(
+    provider: string,
+    model: string,
+    priority: BallImpactPriority = 'normal',
+    nowMs = Date.now()
+  ): ModelHeadroomInfo {
+    const spec = this.specsByKey.get(this.key(provider, model));
+    if (!spec) {
+      return {
+        dailyExhausted: false,
+        remainingDaily: null,
+        remainingDailyFraction: 1,
+        isTightForRoutine: false,
+      };
+    }
+
+    const c = this.getOrCreateCounter(provider, model, nowMs);
+    const remainingDaily = c.dailyExhausted ? 0 : Math.max(0, spec.dailyLimit - c.attempts);
+    const remainingDailyFraction =
+      spec.dailyLimit > 0 ? Number((remainingDaily / spec.dailyLimit).toFixed(3)) : 0;
+
+    let isTightForRoutine = false;
+    if (priority === 'normal') {
+      if (spec.pacingMode === 'utc_day_cumulative') {
+        const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(spec.dailyLimit / 10));
+        // Protect at least half of each hour's cumulative budget + final 25% of daily cap for Key Moments
+        if (c.attemptsThisHour >= Math.max(1, Math.floor(hourlyCap * 0.5)) || remainingDailyFraction < 0.25) {
+          isTightForRoutine = true;
+        }
+      }
+    }
+
+    return {
+      dailyExhausted: c.dailyExhausted,
+      remainingDaily,
+      remainingDailyFraction,
+      isTightForRoutine,
+    };
+  }
+
+  tightenDailyLimitOnExhaustion(provider: string, model: string, nowMs = Date.now()): void {
+    const spec = this.specsByKey.get(this.key(provider, model));
+    const c = this.getOrCreateCounter(provider, model, nowMs);
+    c.dailyExhausted = true;
+    if (spec && c.attempts > 0 && c.attempts < spec.dailyLimit) {
+      spec.dailyLimit = Math.max(c.attempts, Math.floor(c.attempts * 0.9));
+      log.warn('Self-calibrated model daily cap after upstream RPD exhaustion', {
+        provider,
+        model,
+        newDailyLimit: spec.dailyLimit,
+      });
+    }
+  }
+
+  syncExternalRemaining(provider: string, model: string, externalRemaining: number, nowMs = Date.now()): void {
+    const spec = this.specsByKey.get(this.key(provider, model));
+    if (!spec || !Number.isFinite(externalRemaining) || externalRemaining < 0) return;
+    const c = this.getOrCreateCounter(provider, model, nowMs);
+    const effectiveCeiling = c.attempts + Math.floor(externalRemaining * 0.85);
+    if (effectiveCeiling < spec.dailyLimit) {
+      spec.dailyLimit = Math.max(c.attempts, effectiveCeiling);
+    }
+    if (externalRemaining === 0) {
+      c.dailyExhausted = true;
+    }
+  }
+
   canAttempt(
     provider: string,
     model: string,
@@ -142,6 +217,9 @@ export class QuotaBudgetTracker {
     const c = this.getOrCreateCounter(provider, model, nowMs);
     if (c.dailyExhausted) return false;
     if (spec.allowedPriorities === 'high_only' && priority !== 'high') return false;
+    if (priority === 'normal' && spec.pacingMode === 'utc_day_cumulative' && !spec.allowRoutineSurplus) {
+      return false;
+    }
     if (c.attempts >= spec.dailyLimit) return false;
 
     if (spec.pacingMode === 'utc_day_cumulative') {
@@ -157,6 +235,14 @@ export class QuotaBudgetTracker {
 
       const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(spec.dailyLimit / 10));
       if (c.attemptsThisHour >= hourlyCap) return false;
+
+      // Reserve high-value hours for Key Moments when allowRoutineSurplus is true
+      if (priority === 'normal' && spec.allowRoutineSurplus) {
+        const routineHourlyLimit = Math.max(1, Math.floor(hourlyCap * 0.5));
+        if (c.attemptsThisHour >= routineHourlyLimit || c.attempts >= Math.floor(spec.dailyLimit * 0.75)) {
+          return false;
+        }
+      }
     }
 
     return true;

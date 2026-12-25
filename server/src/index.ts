@@ -18,6 +18,7 @@ import { ChatModerationService } from './services/ai/moderation.js';
 import {
   buildCommentaryProviderEntries,
   buildDefaultQuotaSpecs,
+  CerebrasAiProvider,
   createAiProvider,
   GroqAiProvider,
 } from './services/ai/provider.js';
@@ -117,6 +118,16 @@ export async function startServer(
         provider: groqSummaryProvider,
         model: groqModel,
         timeoutMs: env.AI_GROQ_TIMEOUT_MS,
+      });
+    }
+  }
+  if (env.AI_ASK_PROVIDER !== 'mock' && env.AI_ASK_PROVIDER !== 'disabled' && env.CEREBRAS_API_KEY) {
+    const cerebrasSummaryProvider = new CerebrasAiProvider(env.CEREBRAS_API_KEY);
+    for (const cbModel of env.cerebrasModelList) {
+      summaryTargets.push({
+        provider: cerebrasSummaryProvider,
+        model: cbModel,
+        timeoutMs: env.AI_CEREBRAS_TIMEOUT_MS,
       });
     }
   }

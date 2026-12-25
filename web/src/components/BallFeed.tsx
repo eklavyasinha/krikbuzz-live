@@ -121,7 +121,12 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                           style={{
                             fontSize: 10.5,
                             letterSpacing: '0.02em',
+                            padding: '1px 6px',
+                            borderRadius: 4,
+                            background: sourceMeta.isAi ? 'var(--surface-raised)' : 'transparent',
+                            border: sourceMeta.isAi ? '1px solid var(--border-hairline)' : '1px solid transparent',
                             color: sourceMeta.isAi ? 'var(--text-secondary)' : 'var(--text-muted)',
+                            fontWeight: sourceMeta.isAi ? 600 : 400,
                           }}
                         >
                           {sourceMeta.label}

@@ -182,24 +182,24 @@ export default function HomePage() {
         >
           <div className="mini-scorebar-inner tabular">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+              <span className="mono" style={{ fontWeight: 700, color: '#FFFFFF' }}>
                 {activeBattingShort}
               </span>
-              <span className="display-score" style={{ fontSize: 22, fontWeight: 800 }}>
+              <span className="display-score" style={{ fontSize: 22, fontWeight: 800, color: '#FFFFFF' }}>
                 {match.score.runs}/{match.score.wickets}
               </span>
-              <span className="mono" style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
+              <span className="mono" style={{ color: '#D0D5DD', fontSize: 12 }}>
                 ({match.score.overs}) · CRR {match.score.runRate.toFixed(2)}
               </span>
               {match.target !== null && scorecard?.requiredRuns !== null && (
-                <span className="mono hide-mobile-inline" style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
+                <span className="mono hide-mobile-inline" style={{ color: '#98A2B3', fontSize: 12 }}>
                   · Need {scorecard?.requiredRuns} ({scorecard?.ballsRemaining}b)
                 </span>
               )}
             </div>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-hero-ghost btn-sm"
               tabIndex={showMiniScorebar ? 0 : -1}
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             >
@@ -246,9 +246,9 @@ export default function HomePage() {
                   gap: 12,
                   flexWrap: 'wrap',
                   marginBottom: 14,
-                  background: 'rgba(234, 179, 8, 0.12)',
-                  borderColor: 'rgba(234, 179, 8, 0.35)',
-                  color: 'var(--text-primary)',
+                  background: '#FFFAEB',
+                  borderColor: 'rgba(220, 104, 3, 0.4)',
+                  color: '#93370D',
                 }}
               >
                 <span style={{ fontSize: 13 }}>

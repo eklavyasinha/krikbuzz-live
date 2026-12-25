@@ -57,7 +57,7 @@ export const Scorecard = memo(function Scorecard({
                   gap: 8,
                   padding: '10px 12px',
                   borderRadius: 8,
-                  background: 'var(--surface-2)',
+                  background: 'var(--surface-raised)',
                   border: '1px solid var(--border-hairline)',
                 }}
               >

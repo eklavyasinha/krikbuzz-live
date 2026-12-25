@@ -70,7 +70,7 @@ export default function SignupPage() {
               >
                 Predict overs & climb the board.
               </h1>
-              <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <p style={{ margin: 0, fontSize: 14, color: '#D0D5DD', lineHeight: 1.55 }}>
                 Score 10 points for exact run-bucket calls and 3 for adjacent overs as each T20
                 cycle unfolds live.
               </p>
@@ -78,7 +78,7 @@ export default function SignupPage() {
 
             <ul className="auth-feature-list">
               <li className="auth-feature-item">
-                <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 700 }}>01</span>
+                <span className="mono" style={{ color: 'var(--accent-coral)', fontWeight: 700 }}>01</span>
                 <span>Cycle leaderboard updated in real time as overs complete.</span>
               </li>
               <li className="auth-feature-item">
