@@ -100,11 +100,14 @@ export async function startServer(
     summaryTargets.push({ provider: askProvider, model: env.AI_ASK_MODEL, timeoutMs: 4500 });
   }
   if (env.AI_ASK_PROVIDER !== 'mock' && env.AI_ASK_PROVIDER !== 'disabled' && env.GROQ_API_KEY) {
-    summaryTargets.push({
-      provider: new GroqAiProvider(env.GROQ_API_KEY),
-      model: env.groqModelList[0] ?? 'qwen/qwen3.8-27b',
-      timeoutMs: env.AI_GROQ_TIMEOUT_MS,
-    });
+    const groqSummaryProvider = new GroqAiProvider(env.GROQ_API_KEY);
+    for (const groqModel of env.groqModelList) {
+      summaryTargets.push({
+        provider: groqSummaryProvider,
+        model: groqModel,
+        timeoutMs: env.AI_GROQ_TIMEOUT_MS,
+      });
+    }
   }
   const inningsSummaryService = new InningsSummaryService(
     summaryTargets,

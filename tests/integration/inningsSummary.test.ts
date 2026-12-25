@@ -103,6 +103,21 @@ describe('G2 AI Innings Summary (3 Grounded Highlights)', () => {
       )
     ).toBeNull();
 
+    // Accept reasoning wrappers (<think>...</think>) and numerically equivalent decimals (5.5 vs 5.50)
+    const wrapped = validateAiInningsSummary(
+      `<think>Checking stats carefully...</think>\n\`\`\`json\n${JSON.stringify({
+        summary: det.summary,
+        highlights: [
+          'Nikhil Sawant hit 64 off 41 balls (SR 156.1).',
+          'Raghav Krishnan claimed 3/22 in 4.0 overs (Econ 5.5).',
+          'Over 12 yielded 14 runs and 2 wickets.',
+        ],
+      })}\n\`\`\``,
+      ref
+    );
+    expect(wrapped).not.toBeNull();
+    expect(wrapped?.highlights).toHaveLength(3);
+
     const db = createDbPool({
       resolvedDbDriver: 'pglite',
       DATABASE_URL: undefined,

@@ -99,6 +99,12 @@ export function collectAllowedNumbersFromSummary(factsSummary: string): Set<stri
   const set = new Set<string>();
   for (const tok of extractNumericTokens(factsSummary)) {
     set.add(tok);
+    if (tok.includes('.')) {
+      const numeric = Number(tok);
+      if (Number.isFinite(numeric)) {
+        set.add(String(numeric));
+      }
+    }
   }
   const ovMatches = factsSummary.matchAll(/\b(\d+)\.([0-5])\s*(?:ov|overs?)\b/gi);
   for (const m of ovMatches) {

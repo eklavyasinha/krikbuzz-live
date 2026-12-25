@@ -21,11 +21,55 @@ export interface PredictionResultNotice {
   bucket: '0-5' | '6-10' | '11+';
 }
 
+interface OfflineMatchSnapshot {
+  savedAt: string;
+  match: MatchSummary;
+  scorecard: MatchScorecardFacts | null;
+  openWindow: OpenPredictionWindow | null;
+  inningsSummaries: InningsSummaryRecord[];
+  balls: BallEvent[];
+}
+
+function getSnapshotStorageKey(matchId: string): string {
+  return `krikbuzz_offline_snapshot_${matchId}`;
+}
+
+function readOfflineSnapshot(matchId: string): OfflineMatchSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(getSnapshotStorageKey(matchId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OfflineMatchSnapshot>;
+    if (!parsed.match || !parsed.savedAt) return null;
+    return {
+      savedAt: parsed.savedAt,
+      match: parsed.match,
+      scorecard: parsed.scorecard ?? null,
+      openWindow: parsed.openWindow ?? null,
+      inningsSummaries: Array.isArray(parsed.inningsSummaries) ? parsed.inningsSummaries : [],
+      balls: Array.isArray(parsed.balls) ? parsed.balls : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveOfflineSnapshot(matchId: string, snapshot: OfflineMatchSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getSnapshotStorageKey(matchId), JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota or private-mode failures
+  }
+}
+
 interface UseMatchSocketResult {
   loading: boolean;
   error: string | null;
   connectionState: ConnectionState;
   reconnectInSeconds: number | null;
+  isOfflineSnapshot: boolean;
+  offlineSavedAt: string | null;
   match: MatchSummary | null;
   scorecard: MatchScorecardFacts | null;
   openWindow: OpenPredictionWindow | null;
@@ -74,9 +118,13 @@ export function useMatchSocket(
     null
   );
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [isOfflineSnapshot, setIsOfflineSnapshot] = useState(false);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const lastSeqRef = useRef<number>(0);
+  const latestBallsRef = useRef<BallEvent[]>([]);
+  latestBallsRef.current = balls;
   const announcementsRef = useRef(announcementsEnabled);
   announcementsRef.current = announcementsEnabled;
 
@@ -86,10 +134,25 @@ export function useMatchSocket(
       setMatch(data.match);
       setScorecard(data.scorecard);
       setOpenWindow(data.openWindow);
+      const nextSummaries = Array.isArray(data.inningsSummaries) ? data.inningsSummaries : [];
       if (Array.isArray(data.inningsSummaries)) {
         setInningsSummaries(data.inningsSummaries);
       }
+      setIsOfflineSnapshot(false);
+      setOfflineSavedAt(null);
+      saveOfflineSnapshot(matchId, {
+        savedAt: new Date().toISOString(),
+        match: data.match,
+        scorecard: data.scorecard,
+        openWindow: data.openWindow,
+        inningsSummaries: nextSummaries,
+        balls: latestBallsRef.current.slice(0, 30),
+      });
     } catch {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOfflineSnapshot(true);
+        setOfflineSavedAt((prev) => prev ?? new Date().toISOString());
+      }
       // Non-fatal background scorecard sync
     }
   }, [matchId]);
@@ -171,6 +234,8 @@ export function useMatchSocket(
         attempt = 0;
         setReconnectInSeconds(null);
         setConnectionState('live');
+        setIsOfflineSnapshot(false);
+        setOfflineSavedAt(null);
       };
 
       ws.onmessage = async (ev) => {
@@ -318,7 +383,20 @@ export function useMatchSocket(
 
         const orderedDesc = [...ballsRes.balls].sort((a, b) => b.seq - a.seq);
         const currentCycleBalls = orderedDesc.filter((b) => b.cycle === scData.match.cycle);
-        setBalls(currentCycleBalls.length > 0 ? currentCycleBalls : orderedDesc.slice(0, 60));
+        const resolvedBalls =
+          currentCycleBalls.length > 0 ? currentCycleBalls : orderedDesc.slice(0, 60);
+        setBalls(resolvedBalls);
+
+        setIsOfflineSnapshot(false);
+        setOfflineSavedAt(null);
+        saveOfflineSnapshot(matchId, {
+          savedAt: new Date().toISOString(),
+          match: scData.match,
+          scorecard: scData.scorecard,
+          openWindow: scData.openWindow,
+          inningsSummaries: scData.inningsSummaries ?? [],
+          balls: resolvedBalls.slice(0, 30),
+        });
 
         const maxLoaded = orderedDesc[0]?.seq ?? scData.match.lastSeq;
         lastSeqRef.current = Math.max(lastSeqRef.current, maxLoaded);
@@ -327,16 +405,47 @@ export function useMatchSocket(
         connectWebSocket(lastSeqRef.current);
       } catch (err) {
         if (cancelled) return;
+        const cached = readOfflineSnapshot(matchId);
+        if (cached) {
+          setMatch(cached.match);
+          setScorecard(cached.scorecard);
+          setOpenWindow(cached.openWindow);
+          setInningsSummaries(cached.inningsSummaries);
+          setBalls(cached.balls);
+          setIsOfflineSnapshot(true);
+          setOfflineSavedAt(cached.savedAt);
+          setError(null);
+          setConnectionState('error');
+          setLoading(false);
+          return;
+        }
         setLoading(false);
         setConnectionState('error');
         setError(err instanceof Error ? err.message : 'Unable to load live match data');
       }
     };
 
+    const handleOffline = () => {
+      if (cancelled) return;
+      setConnectionState('error');
+      setIsOfflineSnapshot(true);
+      setOfflineSavedAt((prev) => prev ?? new Date().toISOString());
+    };
+
+    const handleOnline = () => {
+      if (cancelled) return;
+      setReloadNonce((n) => n + 1);
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
     void bootstrap();
 
     return () => {
       cancelled = true;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (countdownTimer) clearInterval(countdownTimer);
       ws?.close();
@@ -352,6 +461,8 @@ export function useMatchSocket(
     error,
     connectionState,
     reconnectInSeconds,
+    isOfflineSnapshot,
+    offlineSavedAt,
     match,
     scorecard,
     openWindow,

@@ -69,6 +69,8 @@ export default function HomePage() {
     error,
     connectionState,
     reconnectInSeconds,
+    isOfflineSnapshot,
+    offlineSavedAt,
     match,
     scorecard,
     openWindow,
@@ -232,6 +234,39 @@ export default function HomePage() {
           </section>
         ) : (
           <>
+            {isOfflineSnapshot && (
+              <div
+                className="alert"
+                role="status"
+                data-testid="offline-snapshot-banner"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                  marginBottom: 14,
+                  background: 'rgba(234, 179, 8, 0.12)',
+                  borderColor: 'rgba(234, 179, 8, 0.35)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span style={{ fontSize: 13 }}>
+                  <strong>Offline cached scorecard</strong>
+                  {offlineSavedAt
+                    ? ` (saved ${new Date(offlineSavedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })})`
+                    : ''}
+                  {' · Live deliveries and predictions resume automatically when reconnected.'}
+                </span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>
+                  Retry Live Sync
+                </button>
+              </div>
+            )}
+
             <div ref={heroSentinelRef}>
               <Scoreboard match={match} scorecard={scorecard} balls={balls} />
             </div>
