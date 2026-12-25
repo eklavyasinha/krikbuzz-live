@@ -10,7 +10,7 @@ All statuses reflect direct measured execution (`PASS` | `FAIL` | `PARTIAL` | `D
 |---|---|---|---|
 | Server & Web Typecheck | `npm run typecheck && npm --prefix web exec tsc -- --noEmit` | **PASS** | `0` errors across backend and `web/` |
 | Production Static + Server Build | `npm run build && npm run build:web` | **PASS** | Next.js `15.5.31` static export (`/` `19.4 kB`, First Load JS `126 kB`, `/login` `109 kB`, `/signup` `109 kB`) |
-| Full Unit & Integration Suite | `npm test` (`vitest run`) | **PASS** | **`12/12` test files, `47/47` tests passed** in `5.64s` (includes 25-cycle `<= 4.0` bowler-cap & `<= 120` legal-ball tests, DB duplicate-ball rejection, strike-change commentary validation, and complete-sentence recap validation) |
+| Full Unit & Integration Suite | `npm test` (`vitest run`) | **PASS** | **`12/12` test files, `48/48` tests passed** in `5.56s` (includes 25-cycle `<= 4.0` bowler-cap & `<= 120` legal-ball tests, legacy deploy-overlap recovery, DB duplicate-ball rejection, strike-change commentary validation, and complete-sentence recap validation) |
 | Clean Container Build (`0b69575`) | `docker build --no-cache` | **PASS** | `20/20` Docker build steps completed in **`50.4s`**, self-hosted `.woff2` fonts built network-free |
 | Production Dependency Audit | `npm audit --omit=dev` | **PASS** | **`0` vulnerabilities** |
 

@@ -67,7 +67,7 @@ Full logs and commands live in [TEST_RESULTS.md](TEST_RESULTS.md). Summary of la
 | Verification Check | Target | Status | Measured Result |
 |---|---|---|---|
 | TypeScript & Next.js Static Build | Local (HEAD) | **PASS** | `tsc` server + `web` clean; `/` First Load JS `126 kB` |
-| Unit & Integration Suite (`npm test`) | Local PGlite (HEAD) | **PASS** | **`12/12` files, `47/47` tests passed** in `5.64s` (includes 25-cycle `<= 4.0` bowler cap & DB duplicate-ball guard) |
+| Unit & Integration Suite (`npm test`) | Local PGlite (HEAD) | **PASS** | **`12/12` files, `48/48` tests passed** in `5.56s` (includes 25-cycle `<= 4.0` bowler cap, legacy overlap recovery & DB duplicate-ball guard) |
 | Clean Container Build (`docker build --no-cache`) | Local (`0b69575`) | **PASS** | `20/20` stages built in **`50.4s`**, zero font network calls |
 | Production Dependency Audit (`npm audit --omit=dev`) | Local (`0b69575`) | **PASS** | **`0` vulnerabilities** |
 | Live WebSocket Reconnect Replay (`gate:live`) | `0dki` (`0b69575`) | **PASS** | Exact continuous sequence replay across reconnect (`28267, 28268 -> 28269..28271`) |

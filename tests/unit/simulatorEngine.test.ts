@@ -198,4 +198,37 @@ describe('Cricket Simulator Engine', () => {
 
     await db.close();
   });
+
+  it('marks innings complete when 120 legal balls exist even if a legacy deploy overlap lagged scoreAfter.legalBalls', () => {
+    const legacyOverlapBalls: BallEvent[] = [];
+    for (let i = 1; i <= 120; i++) {
+      // Simulate duplicate score_legal_balls=4 from legacy pre-guard deploy overlap so last ball says 119
+      const laggedLegal = i <= 4 ? i : i - 1;
+      legacyOverlapBalls.push({
+        type: 'ball',
+        seq: i,
+        matchId: 'demo',
+        cycle: 117,
+        innings: 2,
+        over: Math.floor((laggedLegal - 1) / 6) + 1,
+        ballInOver: ((laggedLegal - 1) % 6) + 1,
+        legalBall: true,
+        batter: 'Zubin Mistry',
+        nonStriker: 'Tanmay Iyengar',
+        bowler: 'Chirag Nadkarni',
+        battingTeam: 'Bengaluru Blazers',
+        runsOffBat: 1,
+        extras: { type: null, runs: 0 },
+        totalRuns: 1,
+        wicket: { isWicket: false, type: null, playerOut: null },
+        scoreAfter: buildScoreSnapshot(i, 0, laggedLegal),
+        commentary: null,
+        commentarySource: null,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    const recovered = reconstructInningsState('demo', 117, 2, 200, legacyOverlapBalls);
+    expect(recovered.legalBalls).toBe(120);
+    expect(recovered.isComplete).toBe(true);
+  });
 });

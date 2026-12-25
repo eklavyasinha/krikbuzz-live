@@ -154,11 +154,11 @@ export function reconstructInningsState(
     return state;
   }
 
+  let countedLegalBalls = 0;
   for (const ball of balls) {
     state.currentBowler = ball.bowler;
     state.runs = ball.scoreAfter.runs;
     state.wickets = ball.scoreAfter.wickets;
-    state.legalBalls = ball.scoreAfter.legalBalls;
 
     const batterIdx = state.battingSquad.players.findIndex((p) => p.name === ball.batter);
     const nonStrikerIdx = state.battingSquad.players.findIndex((p) => p.name === ball.nonStriker);
@@ -170,9 +170,14 @@ export function reconstructInningsState(
     );
 
     if (ball.legalBall) {
+      countedLegalBalls += 1;
       state.bowlerLegalBalls[ball.bowler] = (state.bowlerLegalBalls[ball.bowler] ?? 0) + 1;
       state.bowlerOvers[ball.bowler] = Math.floor(state.bowlerLegalBalls[ball.bowler]! / 6);
     }
+    state.legalBalls = Math.min(
+      MAX_LEGAL_BALLS_PER_INNINGS,
+      Math.max(ball.scoreAfter.legalBalls, countedLegalBalls)
+    );
 
     if (ball.wicket.isWicket && state.wickets < MAX_WICKETS && state.nextBatterIndex < 11) {
       state.strikerIndex = state.nextBatterIndex;
