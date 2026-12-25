@@ -8,13 +8,20 @@ import { ChatRepository } from './repositories/chatRepo.js';
 import { SimulatorLockRepository } from './repositories/lockRepo.js';
 import { MatchRepository } from './repositories/matchRepo.js';
 import { PredictionRepository } from './repositories/predictionRepo.js';
+import { QuotaRepository } from './repositories/quotaRepo.js';
 import { SummaryRepository } from './repositories/summaryRepo.js';
 import { UserRepository } from './repositories/userRepo.js';
 import { AskMatchService } from './services/ai/ask.js';
 import { CommentaryService } from './services/ai/commentary.js';
 import { InningsSummaryService } from './services/ai/inningsSummary.js';
 import { ChatModerationService } from './services/ai/moderation.js';
-import { buildCommentaryProviderEntries, createAiProvider, GroqAiProvider } from './services/ai/provider.js';
+import {
+  buildCommentaryProviderEntries,
+  buildDefaultQuotaSpecs,
+  createAiProvider,
+  GroqAiProvider,
+} from './services/ai/provider.js';
+import { QuotaBudgetTracker } from './services/ai/quotaBudget.js';
 import { PredictionService } from './services/predictionService.js';
 import { RetentionService } from './services/retention.js';
 import { MatchSimulatorRunner } from './simulator/runner.js';
@@ -51,6 +58,7 @@ export async function startServer(
   const lockRepo = new SimulatorLockRepository(db);
   const predictionRepo = new PredictionRepository(db);
   const chatRepo = new ChatRepository(db);
+  const quotaRepo = new QuotaRepository(db);
   const summaryRepo = new SummaryRepository(db);
 
   await matchRepo.ensureDemoMatchSeeded();
@@ -78,6 +86,9 @@ export async function startServer(
   }
 
   const wsHub = new MatchWsHub(matchRepo, ballRepo);
+  const quotaBudget = new QuotaBudgetTracker(buildDefaultQuotaSpecs(env), quotaRepo);
+  await quotaBudget.hydrateFromDb();
+
   const commentaryProviders = buildCommentaryProviderEntries(env);
   const moderationProvider = createAiProvider(env.AI_MODERATION_PROVIDER, env.GEMINI_API_KEY);
   const askProvider = createAiProvider(env.AI_ASK_PROVIDER, env.GEMINI_API_KEY);
@@ -124,6 +135,7 @@ export async function startServer(
     wsHub,
     {
       providers: commentaryProviders,
+      budgetTracker: quotaBudget,
       concurrency: env.AI_COMMENTARY_CONCURRENCY,
       getLatestSeq: () => simulatorRef?.getLatestSeq() ?? 0,
     }
@@ -191,6 +203,7 @@ export async function startServer(
     authIpLimiter,
     chatLimiter,
     askLimiter,
+    getHealthExtra: () => ({ aiQuota: commentaryService.getHealthSnapshot() }),
   });
 
   const httpServer = createServer(app);

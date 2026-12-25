@@ -154,7 +154,7 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
     <section className="panel" aria-label="Ask the match">
       <div className="panel-header">
         <h2 className="panel-title">Ask the Match</h2>
-        <span className="status-pill mono" style={{ padding: '2px 8px', fontSize: 11, color: 'var(--accent-teal)' }}>
+        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           DB-grounded Q&A
         </span>
       </div>
@@ -239,7 +239,7 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
                 className="mono"
                 role="status"
                 data-testid="voice-ask-status"
-                style={{ fontSize: 12, color: listening ? 'var(--accent-lime)' : 'var(--text-secondary)' }}
+                style={{ fontSize: 12, color: listening ? 'var(--text-primary)' : 'var(--text-secondary)' }}
               >
                 {voiceNote}
               </div>
@@ -258,14 +258,14 @@ export function AskPanel({ matchId = 'demo' }: { matchId?: string }) {
         {answer && (
           <div
             style={{
-              padding: 16,
-              borderRadius: 12,
+              padding: 14,
+              borderRadius: 10,
               background: 'var(--bg-void)',
-              border: '1px solid var(--border-bright)',
+              border: '1px solid var(--border-hairline)',
             }}
           >
             {askedQuestion && (
-              <div className="mono" style={{ fontSize: 11.5, color: 'var(--accent-lime)', marginBottom: 6 }}>
+              <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 6 }}>
                 Q: {askedQuestion}
               </div>
             )}

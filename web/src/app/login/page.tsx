@@ -73,15 +73,15 @@ export default function LoginPage() {
 
             <ul className="auth-feature-list">
               <li className="auth-feature-item">
-                <span style={{ color: 'var(--accent-lime)', fontWeight: 700 }}>01</span>
+                <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 700 }}>01</span>
                 <span>Lock next-over scoring predictions before the first delivery is bowled.</span>
               </li>
               <li className="auth-feature-item">
-                <span style={{ color: 'var(--accent-teal)', fontWeight: 700 }}>02</span>
+                <span className="mono" style={{ color: 'var(--team-mar)', fontWeight: 700 }}>02</span>
                 <span>Ask grounded natural-language questions backed by stored PostgreSQL balls.</span>
               </li>
               <li className="auth-feature-item">
-                <span style={{ color: 'var(--accent-gold)', fontWeight: 700 }}>03</span>
+                <span className="mono" style={{ color: 'var(--team-blz)', fontWeight: 700 }}>03</span>
                 <span>Zero missed deliveries with WebSocket replay recovery on reconnect.</span>
               </li>
             </ul>
@@ -155,9 +155,9 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-slate)', fontSize: 13.5, color: 'var(--text-secondary)' }}>
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-hairline)', fontSize: 13.5, color: 'var(--text-secondary)' }}>
               New fan?{' '}
-              <Link href="/signup" style={{ color: 'var(--accent-lime)', fontWeight: 700 }}>
+              <Link href="/signup" style={{ color: 'var(--text-primary)', fontWeight: 700, borderBottom: '1px solid var(--border-strong)' }}>
                 Create a free account →
               </Link>
             </div>

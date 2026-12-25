@@ -18,14 +18,16 @@ function formatSourceLabel(ball: BallEvent): { label: string; isAi: boolean } {
     const providerTag =
       ball.commentaryProvider === 'groq'
         ? 'Groq'
-        : ball.commentaryProvider === 'gemini'
-          ? 'Gemma'
-          : ball.commentaryProvider && ball.commentaryProvider !== 'mock'
-            ? ball.commentaryProvider
-            : 'Model';
+        : ball.commentaryProvider === 'gemini-flash'
+          ? 'Flash'
+          : ball.commentaryProvider === 'gemini'
+            ? 'Gemma'
+            : ball.commentaryProvider && ball.commentaryProvider !== 'mock'
+              ? ball.commentaryProvider
+              : 'Model';
     return { label: `AI · ${providerTag}`, isAi: true };
   }
-  return { label: 'Fallback · Ledger', isAi: false };
+  return { label: 'Fallback', isAi: false };
 }
 
 export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }) {
@@ -82,8 +84,8 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
               <React.Fragment key={ball.seq}>
                 {showOverHeader && (
                   <div className="over-divider">
-                    <span className="display-caps" style={{ color: 'var(--accent-lime)', fontSize: 13 }}>
-                      Inn {ball.innings} · Over {ball.over}
+                    <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: 12 }}>
+                      INN {ball.innings} · OVER {ball.over}
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
                       {ovStats
@@ -95,9 +97,9 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                 )}
 
                 <article className={`feed-row${rowHighlight}`} data-seq={ball.seq}>
-                  <div className="mono" style={{ fontSize: 12.5, color: 'var(--text-secondary)', paddingTop: 4 }}>
+                  <div className="mono" style={{ fontSize: 12.5, color: 'var(--text-muted)', paddingTop: 4 }}>
                     <div style={{ color: 'var(--text-primary)', fontWeight: 700 }}>{overNotation}</div>
-                    <div style={{ fontSize: 10.5, opacity: 0.65 }}>#{ball.seq}</div>
+                    <div style={{ fontSize: 10 }}>#{ball.seq}</div>
                   </div>
                   <div>
                     <span className={badge.className}>{badge.label}</span>
@@ -106,7 +108,7 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                       <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
                         {ball.bowler} to {ball.batter}
-                        <span className="mono" style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>
+                        <span className="mono" style={{ color: 'var(--text-muted)', fontWeight: 400 }}>
                           {' '}
                           · {ball.scoreAfter.runs}/{ball.scoreAfter.wickets}
                         </span>
@@ -117,18 +119,9 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
                           data-source={ball.commentarySource}
                           title={ball.commentaryModel ? `Model: ${ball.commentaryModel}` : undefined}
                           style={{
-                            padding: '1px 7px',
-                            borderRadius: 999,
-                            fontSize: 10,
+                            fontSize: 10.5,
                             letterSpacing: '0.02em',
-                            border: '1px solid',
-                            borderColor: sourceMeta.isAi
-                              ? 'rgba(54, 182, 160, 0.45)'
-                              : 'rgba(118, 132, 145, 0.35)',
-                            background: sourceMeta.isAi
-                              ? 'rgba(54, 182, 160, 0.1)'
-                              : 'rgba(20, 31, 41, 0.8)',
-                            color: sourceMeta.isAi ? 'var(--team-mar)' : 'var(--text-secondary)',
+                            color: sourceMeta.isAi ? 'var(--text-secondary)' : 'var(--text-muted)',
                           }}
                         >
                           {sourceMeta.label}

@@ -49,26 +49,26 @@ export const Scorecard = memo(function Scorecard({
             <div key={inn.innings} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {recap && <InningsRecapCard summary={recap} />}
               <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: 8,
-                padding: '10px 12px',
-                borderRadius: 10,
-                background: 'var(--bg-void)',
-                border: '1px solid var(--border-slate)',
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
-                Innings {inn.innings}: {inn.battingTeam}
-              </h3>
-              <span className="mono" style={{ fontSize: 14, fontWeight: 700, color: 'var(--accent-lime)' }}>
-                {inn.score.runs}/{inn.score.wickets} ({inn.score.overs} ov · RR{' '}
-                {inn.score.runRate.toFixed(2)})
-              </span>
-            </div>
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700 }}>
+                  Innings {inn.innings}: {inn.battingTeam}
+                </h3>
+                <span className="mono" style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {inn.score.runs}/{inn.score.wickets} ({inn.score.overs} ov · RR{' '}
+                  {inn.score.runRate.toFixed(2)})
+                </span>
+              </div>
 
             <div className="data-table-wrap">
               <table className="data-table">
@@ -136,7 +136,7 @@ export const Scorecard = memo(function Scorecard({
                       <td className="num">{bw.runsConceded}</td>
                       <td
                         className="num"
-                        style={{ fontWeight: 700, color: bw.wickets > 0 ? 'var(--accent-lime)' : undefined }}
+                        style={{ fontWeight: 700, color: bw.wickets > 0 ? 'var(--text-primary)' : undefined }}
                       >
                         {bw.wickets}
                       </td>

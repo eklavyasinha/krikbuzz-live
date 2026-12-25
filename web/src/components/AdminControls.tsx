@@ -32,7 +32,7 @@ export function AdminControls({ matchId = 'demo' }: { matchId?: string }) {
     <section className="panel" aria-label="Admin simulator controls">
       <div className="panel-header">
         <h2 className="panel-title">Admin Simulator Controls</h2>
-        <span className="mono" style={{ fontSize: 12, color: 'var(--accent-lime)' }}>
+        <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
           admin
         </span>
       </div>
@@ -49,7 +49,7 @@ export function AdminControls({ matchId = 'demo' }: { matchId?: string }) {
           </button>
         </div>
         {statusText && (
-          <div className="mono" style={{ fontSize: 12, color: 'var(--accent-teal)' }}>
+          <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
             {statusText}
           </div>
         )}

@@ -5,7 +5,11 @@ import { runMigrations } from '../server/src/db/migrate.js';
 import { BallRepository } from '../server/src/repositories/ballRepo.js';
 import { MatchRepository } from '../server/src/repositories/matchRepo.js';
 import { CommentaryService } from '../server/src/services/ai/commentary.js';
-import { buildCommentaryProviderEntries } from '../server/src/services/ai/provider.js';
+import {
+  buildCommentaryProviderEntries,
+  buildDefaultQuotaSpecs,
+} from '../server/src/services/ai/provider.js';
+import { QuotaBudgetTracker } from '../server/src/services/ai/quotaBudget.js';
 import { createInitialInningsState, generateNextDelivery } from '../server/src/simulator/engine.js';
 import { DEMO_MATCH_ID } from '../server/src/simulator/teams.js';
 
@@ -64,10 +68,14 @@ async function main() {
   await matchRepo.ensureDemoMatchSeeded();
 
   const providers = buildCommentaryProviderEntries(env, { useMock: cfg.useMock });
+  const budgetTracker = cfg.useMock
+    ? undefined
+    : new QuotaBudgetTracker(buildDefaultQuotaSpecs(env));
   let latestSeq = 0;
 
   const commentary = new CommentaryService(providers[0]?.provider ?? null, ballRepo, null, {
     providers,
+    budgetTracker,
     concurrency: env.AI_COMMENTARY_CONCURRENCY,
     getLatestSeq: () => latestSeq,
   });

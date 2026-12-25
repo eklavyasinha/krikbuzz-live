@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { createLogger } from '../../utils/logger.js';
+import type { ModelQuotaSpec } from './quotaBudget.js';
 
 const log = createLogger('ai:provider');
 
@@ -29,20 +30,23 @@ export interface AiProvider {
 export class GeminiAiProvider implements AiProvider {
   readonly name = 'gemini';
   private readonly apiKey: string;
-  private readonly clientsByTimeout = new Map<number, GoogleGenAI>();
+  private readonly clientsByKey = new Map<string, GoogleGenAI>();
 
   constructor(apiKey: string) {
     this.apiKey = apiKey;
   }
 
-  private getClient(serverTimeoutMs: number): GoogleGenAI {
-    let client = this.clientsByTimeout.get(serverTimeoutMs);
+  private getClient(serverTimeoutMs: number, useBetaApi = false): GoogleGenAI {
+    const cacheKey = `${serverTimeoutMs}:${useBetaApi ? 'v1beta' : 'v1'}`;
+    let client = this.clientsByKey.get(cacheKey);
     if (!client) {
       client = new GoogleGenAI({
         apiKey: this.apiKey,
-        httpOptions: { timeout: serverTimeoutMs },
+        httpOptions: useBetaApi
+          ? { timeout: serverTimeoutMs, apiVersion: 'v1beta' }
+          : { timeout: serverTimeoutMs },
       });
-      this.clientsByTimeout.set(serverTimeoutMs, client);
+      this.clientsByKey.set(cacheKey, client);
     }
     return client;
   }
@@ -51,7 +55,8 @@ export class GeminiAiProvider implements AiProvider {
     const started = Date.now();
     // Gemini API enforces a minimum 10,000ms X-Server-Timeout header; keep httpOptions.timeout >= 10s
     const serverTimeoutMs = Math.max(10_000, req.timeoutMs);
-    const client = this.getClient(serverTimeoutMs);
+    const useBetaApi = /-(?:latest|preview)$/i.test(req.model);
+    const client = this.getClient(serverTimeoutMs, useBetaApi);
 
     const runWithClientTimeout = async <T>(promise: Promise<T>): Promise<T> => {
       if (req.timeoutMs >= serverTimeoutMs) {
@@ -69,9 +74,12 @@ export class GeminiAiProvider implements AiProvider {
     };
 
     try {
-      // Gemma models advertise generateContent (with ThinkingLevel.MINIMAL to avoid thinking-token exhaustion);
-      // Gemini models work with both generateContent and interactions.create.
-      if (req.model.startsWith('gemma-')) {
+      // Gemma models and Flash commentary failover models run fastest (~700-1400ms) on generateContent + MINIMAL thinking.
+      const useFastGenerateContent =
+        req.model.startsWith('gemma-') ||
+        req.model === 'gemini-3.5-flash-lite' ||
+        useBetaApi;
+      if (useFastGenerateContent) {
         const res = await runWithClientTimeout(
           client.models.generateContent({
             model: req.model,
@@ -213,7 +221,13 @@ export class GroqAiProvider implements AiProvider {
         const rawErr = await res.text().catch(() => '');
         const detail = rawErr.replace(/\s+/g, ' ').slice(0, 240);
         if (res.status === 429) {
-          throw new Error(`429 Groq quota/rate limit on ${req.model}: ${detail}`);
+          const rpdRem = res.headers.get('x-ratelimit-remaining-requests');
+          const resetReq = res.headers.get('x-ratelimit-reset-requests');
+          const isDaily =
+            rpdRem === '0' || /requests per day|\bRPD\b|tokens per day|\bTPD\b/i.test(detail);
+          throw new Error(
+            `429 ${isDaily ? 'RPD_EXHAUSTED ' : ''}Groq quota/rate limit on ${req.model}${resetReq ? ` (reset=${resetReq})` : ''}: ${detail}`
+          );
         }
         if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 500) {
           throw new Error(`${res.status} UNAVAILABLE Groq upstream on ${req.model}: ${detail}`);
@@ -289,14 +303,81 @@ export interface CommentaryChainEnv {
   groqModelList: string[];
   AI_GROQ_RPM: number;
   AI_GROQ_TIMEOUT_MS: number;
+  flashCommentaryModelList?: string[];
+  AI_FLASH_COMMENTARY_RPM?: number;
+  AI_FLASH_COMMENTARY_TIMEOUT_MS?: number;
+  AI_GROQ_COMMENTARY_DAILY_PER_MODEL?: number;
+  AI_FLASH_COMMENTARY_DAILY_PER_MODEL?: number;
+  AI_MODERATION_MODEL?: string;
+  AI_ASK_MODEL?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
+}
+
+export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[] {
+  if (env.AI_COMMENTARY_PROVIDER === 'mock' || env.AI_COMMENTARY_PROVIDER === 'disabled') {
+    return [];
+  }
+
+  const specs: ModelQuotaSpec[] = [];
+  if (env.GEMINI_API_KEY) {
+    for (const model of env.commentaryModelList) {
+      specs.push({
+        provider: 'gemini',
+        model,
+        dailyLimit: 14_000,
+        pacingMode: 'unpaced',
+        allowedPriorities: 'all',
+      });
+    }
+  }
+
+  if (env.GROQ_API_KEY) {
+    const groqDailyCap = env.AI_GROQ_COMMENTARY_DAILY_PER_MODEL ?? 90;
+    for (const model of env.groqModelList) {
+      specs.push({
+        provider: 'groq',
+        model,
+        dailyLimit: groqDailyCap,
+        pacingMode: 'utc_day_cumulative',
+        hourlyCap: Math.max(3, Math.ceil(groqDailyCap / 12)),
+        minDailyBuffer: Math.min(4, groqDailyCap),
+        allowedPriorities: 'high_only',
+      });
+    }
+  }
+
+  if (env.GEMINI_API_KEY) {
+    const reservedAskMod = new Set([env.AI_MODERATION_MODEL, env.AI_ASK_MODEL].filter(Boolean));
+    const flashDailyCap = env.AI_FLASH_COMMENTARY_DAILY_PER_MODEL ?? 60;
+    for (const model of env.flashCommentaryModelList ?? []) {
+      // Hard safeguard: never allow commentary to consume dedicated Moderation/Ask reserve model
+      if (reservedAskMod.has(model)) continue;
+      specs.push({
+        provider: 'gemini-flash',
+        model,
+        dailyLimit: flashDailyCap,
+        pacingMode: 'utc_day_cumulative',
+        hourlyCap: Math.max(3, Math.ceil(flashDailyCap / 10)),
+        minDailyBuffer: Math.min(6, flashDailyCap),
+        allowedPriorities: 'high_only',
+      });
+    }
+  }
+
+  return specs;
 }
 
 export function buildCommentaryProviderEntries(
   env: CommentaryChainEnv,
   opts?: { useMock?: boolean }
-): Array<{ provider: AiProvider; models: string[]; maxRpm: number; timeoutMs: number }> {
+): Array<{
+  provider: AiProvider;
+  models: string[];
+  maxRpm: number;
+  timeoutMs: number;
+  spreadLoadEvenly?: boolean;
+}> {
   if (opts?.useMock || env.AI_COMMENTARY_PROVIDER === 'mock') {
     return [
       {
@@ -312,12 +393,18 @@ export function buildCommentaryProviderEntries(
     return [];
   }
 
+  const reservedModels = new Set([env.AI_MODERATION_MODEL, env.AI_ASK_MODEL].filter(Boolean));
+  const safeFlashModels = (env.flashCommentaryModelList ?? []).filter(
+    (m) => !reservedModels.has(m)
+  );
+
   const geminiEntry = env.GEMINI_API_KEY
     ? {
         provider: new GeminiAiProvider(env.GEMINI_API_KEY),
         models: env.commentaryModelList,
         maxRpm: env.AI_COMMENTARY_RPM,
         timeoutMs: env.AI_COMMENTARY_TIMEOUT_MS,
+        spreadLoadEvenly: false,
       }
     : null;
 
@@ -327,6 +414,34 @@ export function buildCommentaryProviderEntries(
         models: env.groqModelList,
         maxRpm: env.AI_GROQ_RPM,
         timeoutMs: env.AI_GROQ_TIMEOUT_MS,
+        spreadLoadEvenly: true,
+      }
+    : null;
+
+  const flashOverflowEntry =
+    env.GEMINI_API_KEY && safeFlashModels.length > 0
+      ? {
+          provider: new GeminiAiProvider(env.GEMINI_API_KEY),
+          providerNameOverride: 'gemini-flash',
+          models: safeFlashModels,
+          maxRpm: env.AI_FLASH_COMMENTARY_RPM ?? 12,
+          timeoutMs: env.AI_FLASH_COMMENTARY_TIMEOUT_MS ?? 9000,
+          spreadLoadEvenly: true,
+        }
+      : null;
+
+  // Tag flash overflow provider name distinctly so its quota pool tracks independently from Gemma
+  const normalizedFlashEntry = flashOverflowEntry
+    ? {
+        provider: {
+          name: 'gemini-flash',
+          generateText: (req: AiGenerationRequest) =>
+            flashOverflowEntry.provider.generateText(req),
+        },
+        models: flashOverflowEntry.models,
+        maxRpm: flashOverflowEntry.maxRpm,
+        timeoutMs: flashOverflowEntry.timeoutMs,
+        spreadLoadEvenly: true,
       }
     : null;
 
@@ -336,8 +451,8 @@ export function buildCommentaryProviderEntries(
 
   const ordered =
     env.AI_COMMENTARY_PROVIDER === 'groq'
-      ? [groqEntry, geminiEntry]
-      : [geminiEntry, groqEntry];
+      ? [groqEntry, geminiEntry, normalizedFlashEntry]
+      : [geminiEntry, groqEntry, normalizedFlashEntry];
 
   return ordered.filter(
     (entry): entry is NonNullable<typeof entry> => entry !== null

@@ -4,6 +4,7 @@ import type { MatchWsHub } from '../../ws/hub.js';
 import { createLogger } from '../../utils/logger.js';
 import type { AiProvider } from './provider.js';
 import { QuotaAwareAiQueue } from './queue.js';
+import { classifyBallPriority, type QuotaBudgetTracker } from './quotaBudget.js';
 
 const log = createLogger('ai:commentary');
 
@@ -76,6 +77,7 @@ export interface CommentaryProviderEntry {
   models: string[];
   maxRpm: number;
   timeoutMs: number;
+  spreadLoadEvenly?: boolean;
 }
 
 export interface CommentaryServiceOptions {
@@ -86,12 +88,14 @@ export interface CommentaryServiceOptions {
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
   providers?: CommentaryProviderEntry[];
+  budgetTracker?: QuotaBudgetTracker;
   getLatestSeq?: (matchId: string) => number;
 }
 
 export class CommentaryService {
   readonly queue: QuotaAwareAiQueue;
   private readonly providersByName = new Map<string, CommentaryProviderEntry>();
+  private readonly recentOutcomes: Array<{ seq: number; source: 'ai' | 'fallback'; provider: string | null }> = [];
 
   constructor(
     provider: AiProvider | null,
@@ -125,10 +129,12 @@ export class CommentaryService {
         providerName: e.provider.name,
         models: e.models,
         maxRpm: e.maxRpm,
+        spreadLoadEvenly: e.spreadLoadEvenly,
       })),
       concurrency: options.concurrency,
       retryBackoffMs: options.retryBackoffMs,
       transientCooldownsMs: options.transientCooldownsMs,
+      budgetTracker: options.budgetTracker,
     });
   }
 
@@ -143,8 +149,11 @@ export class CommentaryService {
       return;
     }
 
+    const priority = classifyBallPriority(ball);
+
     this.queue.enqueue({
       id: `${ball.matchId}:${ball.seq}`,
+      priority,
       isStale: () => {
         if (!this.options.getLatestSeq) return false;
         // Drop AI generation if ball is > 12 balls (> 2 overs) behind live edge
@@ -195,6 +204,10 @@ export class CommentaryService {
     model: string | null
   ): Promise<void> {
     try {
+      this.recentOutcomes.push({ seq: ball.seq, source, provider });
+      if (this.recentOutcomes.length > 100) {
+        this.recentOutcomes.shift();
+      }
       const updated = await this.ballRepo.updateCommentary(
         ball.matchId,
         ball.seq,
@@ -221,6 +234,21 @@ export class CommentaryService {
         err,
       });
     }
+  }
+
+  getHealthSnapshot() {
+    const total = this.recentOutcomes.length;
+    const ai = this.recentOutcomes.filter((o) => o.source === 'ai').length;
+    const fallback = total - ai;
+    return {
+      recentWindow: {
+        total,
+        ai,
+        fallback,
+        aiPct: total > 0 ? Number(((ai / total) * 100).toFixed(1)) : 0,
+      },
+      budget: this.options.budgetTracker?.getSnapshot() ?? null,
+    };
   }
 
   async stop(): Promise<void> {

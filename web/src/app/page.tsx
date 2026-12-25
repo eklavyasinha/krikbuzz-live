@@ -182,7 +182,7 @@ export default function HomePage() {
         >
           <div className="mini-scorebar-inner tabular">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--accent-lime)' }}>
+              <span className="mono" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
                 {activeBattingShort}
               </span>
               <span className="display-score" style={{ fontSize: 22, fontWeight: 800 }}>
@@ -192,7 +192,7 @@ export default function HomePage() {
                 ({match.score.overs}) · CRR {match.score.runRate.toFixed(2)}
               </span>
               {match.target !== null && scorecard?.requiredRuns !== null && (
-                <span className="mono hide-mobile-inline" style={{ color: 'var(--accent-teal)', fontSize: 12 }}>
+                <span className="mono hide-mobile-inline" style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
                   · Need {scorecard?.requiredRuns} ({scorecard?.ballsRemaining}b)
                 </span>
               )}

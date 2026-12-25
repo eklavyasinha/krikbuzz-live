@@ -1,0 +1,283 @@
+import type { QuotaRepository } from '../../repositories/quotaRepo.js';
+import type { BallEvent } from '../../types/match.js';
+import { createLogger } from '../../utils/logger.js';
+
+const log = createLogger('ai:budget');
+
+export type BallImpactPriority = 'high' | 'normal';
+
+export interface ModelQuotaSpec {
+  provider: string;
+  model: string;
+  dailyLimit: number;
+  pacingMode: 'unpaced' | 'utc_day_cumulative';
+  hourlyCap?: number;
+  minDailyBuffer?: number;
+  allowedPriorities: 'all' | 'high_only';
+}
+
+interface RuntimeCounters {
+  attempts: number;
+  successes: number;
+  rateLimits: number;
+  transientErrors: number;
+  hourKey: string;
+  attemptsThisHour: number;
+  dailyExhausted: boolean;
+}
+
+export function getUtcDateKey(nowMs = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+export function getUtcHourKey(nowMs = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 13);
+}
+
+/**
+ * Classifies deliveries that warrant prioritized scarce AI failover budget:
+ * wickets, boundaries (4/6), over-end deliveries, innings openers, and 2nd-innings death overs.
+ */
+export function classifyBallPriority(ball: BallEvent): BallImpactPriority {
+  if (ball.wicket.isWicket) return 'high';
+  if (ball.runsOffBat === 4 || ball.runsOffBat === 6) return 'high';
+  if (ball.legalBall && ball.ballInOver === 6) return 'high';
+  if (ball.legalBall && ball.over === 1 && ball.ballInOver === 1) return 'high';
+  if (ball.innings === 2 && ball.over >= 19) return 'high';
+  return 'normal';
+}
+
+export class QuotaBudgetTracker {
+  private readonly specsByKey = new Map<string, ModelQuotaSpec>();
+  private readonly counters = new Map<string, RuntimeCounters>();
+  private currentUtcDate = getUtcDateKey();
+
+  constructor(
+    specs: ModelQuotaSpec[],
+    private readonly quotaRepo?: QuotaRepository | null
+  ) {
+    for (const spec of specs) {
+      this.specsByKey.set(`${spec.provider}:${spec.model}`, spec);
+    }
+  }
+
+  private key(provider: string, model: string): string {
+    return `${provider}:${model}`;
+  }
+
+  private rollDateIfNeeded(nowMs = Date.now()): void {
+    const today = getUtcDateKey(nowMs);
+    if (today !== this.currentUtcDate) {
+      this.currentUtcDate = today;
+      this.counters.clear();
+    }
+  }
+
+  private getOrCreateCounter(provider: string, model: string, nowMs = Date.now()): RuntimeCounters {
+    this.rollDateIfNeeded(nowMs);
+    const k = this.key(provider, model);
+    const hourKey = getUtcHourKey(nowMs);
+    let c = this.counters.get(k);
+    if (!c) {
+      c = {
+        attempts: 0,
+        successes: 0,
+        rateLimits: 0,
+        transientErrors: 0,
+        hourKey,
+        attemptsThisHour: 0,
+        dailyExhausted: false,
+      };
+      this.counters.set(k, c);
+    } else if (c.hourKey !== hourKey) {
+      c.hourKey = hourKey;
+      c.attemptsThisHour = 0;
+    }
+    return c;
+  }
+
+  async hydrateFromDb(nowMs = Date.now()): Promise<void> {
+    if (!this.quotaRepo) return;
+    const today = getUtcDateKey(nowMs);
+    this.currentUtcDate = today;
+    try {
+      const rows = await this.quotaRepo.getUsageForDate(today);
+      const hourKey = getUtcHourKey(nowMs);
+      for (const r of rows) {
+        if (r.purpose !== 'commentary') continue;
+        this.counters.set(this.key(r.provider, r.model), {
+          attempts: r.attempts,
+          successes: r.successes,
+          rateLimits: r.rateLimits,
+          transientErrors: r.transientErrors,
+          hourKey,
+          attemptsThisHour: 0,
+          dailyExhausted: false,
+        });
+      }
+      log.info('Hydrated AI daily quota usage from database', {
+        usageDate: today,
+        trackedModels: rows.length,
+      });
+    } catch (err) {
+      log.warn('Failed to hydrate AI daily quota usage; starting with fresh in-memory counters', {
+        err,
+      });
+    }
+  }
+
+  getTodayAttempts(provider: string, model: string, nowMs = Date.now()): number {
+    return this.getOrCreateCounter(provider, model, nowMs).attempts;
+  }
+
+  canAttempt(
+    provider: string,
+    model: string,
+    priority: BallImpactPriority = 'normal',
+    nowMs = Date.now()
+  ): boolean {
+    const spec = this.specsByKey.get(this.key(provider, model));
+    if (!spec) return true;
+
+    const c = this.getOrCreateCounter(provider, model, nowMs);
+    if (c.dailyExhausted) return false;
+    if (spec.allowedPriorities === 'high_only' && priority !== 'high') return false;
+    if (c.attempts >= spec.dailyLimit) return false;
+
+    if (spec.pacingMode === 'utc_day_cumulative') {
+      const d = new Date(nowMs);
+      const minutesElapsed = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
+      const fractionOfDay = Math.min(1, minutesElapsed / 1440);
+      const minBuf = spec.minDailyBuffer ?? Math.min(spec.dailyLimit, 4);
+      const cumulativeAllowed = Math.min(
+        spec.dailyLimit,
+        Math.max(minBuf, Math.ceil(spec.dailyLimit * fractionOfDay))
+      );
+      if (c.attempts >= cumulativeAllowed) return false;
+
+      const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(spec.dailyLimit / 10));
+      if (c.attemptsThisHour >= hourlyCap) return false;
+    }
+
+    return true;
+  }
+
+  recordAttemptStart(
+    provider: string,
+    model: string,
+    purpose = 'commentary',
+    nowMs = Date.now()
+  ): void {
+    if (purpose === 'commentary') {
+      const c = this.getOrCreateCounter(provider, model, nowMs);
+      c.attempts += 1;
+      c.attemptsThisHour += 1;
+    }
+    this.persistAsync({ usageDate: getUtcDateKey(nowMs), provider, model, purpose, attempts: 1 });
+  }
+
+  recordSuccess(
+    provider: string,
+    model: string,
+    purpose = 'commentary',
+    nowMs = Date.now()
+  ): void {
+    if (purpose === 'commentary') {
+      const c = this.getOrCreateCounter(provider, model, nowMs);
+      c.successes += 1;
+    }
+    this.persistAsync({ usageDate: getUtcDateKey(nowMs), provider, model, purpose, successes: 1 });
+  }
+
+  recordRateLimit(
+    provider: string,
+    model: string,
+    isDailyExhausted: boolean,
+    purpose = 'commentary',
+    nowMs = Date.now()
+  ): void {
+    if (purpose === 'commentary') {
+      const c = this.getOrCreateCounter(provider, model, nowMs);
+      c.rateLimits += 1;
+      if (isDailyExhausted) {
+        c.dailyExhausted = true;
+      }
+    }
+    this.persistAsync({ usageDate: getUtcDateKey(nowMs), provider, model, purpose, rateLimits: 1 });
+  }
+
+  recordTransientError(
+    provider: string,
+    model: string,
+    purpose = 'commentary',
+    nowMs = Date.now()
+  ): void {
+    if (purpose === 'commentary') {
+      const c = this.getOrCreateCounter(provider, model, nowMs);
+      c.transientErrors += 1;
+    }
+    this.persistAsync({
+      usageDate: getUtcDateKey(nowMs),
+      provider,
+      model,
+      purpose,
+      transientErrors: 1,
+    });
+  }
+
+  private persistAsync(entry: {
+    usageDate: string;
+    provider: string;
+    model: string;
+    purpose: string;
+    attempts?: number;
+    successes?: number;
+    rateLimits?: number;
+    transientErrors?: number;
+  }): void {
+    if (!this.quotaRepo) return;
+    void this.quotaRepo.incrementUsage(entry).catch((err) => {
+      log.debug('Non-fatal AI quota persistence warning', { err });
+    });
+  }
+
+  getSnapshot(nowMs = Date.now()): {
+    usageDate: string;
+    models: Array<{
+      provider: string;
+      model: string;
+      dailyLimit: number | null;
+      attempts: number;
+      successes: number;
+      rateLimits: number;
+      attemptsThisHour: number;
+      dailyExhausted: boolean;
+      pacingMode: string;
+      allowedPriorities: string;
+    }>;
+  } {
+    this.rollDateIfNeeded(nowMs);
+    const allKeys = new Set<string>([...this.specsByKey.keys(), ...this.counters.keys()]);
+    const models = [...allKeys].map((k) => {
+      const [provider = '', model = ''] = k.split(':');
+      const spec = this.specsByKey.get(k);
+      const c = this.counters.get(k);
+      return {
+        provider,
+        model: k.slice(provider.length + 1),
+        dailyLimit: spec?.dailyLimit ?? null,
+        attempts: c?.attempts ?? 0,
+        successes: c?.successes ?? 0,
+        rateLimits: c?.rateLimits ?? 0,
+        attemptsThisHour: c?.attemptsThisHour ?? 0,
+        dailyExhausted: c?.dailyExhausted ?? false,
+        pacingMode: spec?.pacingMode ?? 'unpaced',
+        allowedPriorities: spec?.allowedPriorities ?? 'all',
+      };
+    });
+    return {
+      usageDate: this.currentUtcDate,
+      models,
+    };
+  }
+}
