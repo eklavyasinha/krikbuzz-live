@@ -200,7 +200,10 @@ export function buildInningsScorecard(
       const outName = ball.wicket.playerOut ?? ball.batter;
       const outBatter = ensureBatter(outName);
       outBatter.isOut = true;
-      outBatter.dismissal = `${ball.wicket.type ?? 'out'} b ${ball.bowler}`;
+      outBatter.dismissal =
+        ball.wicket.type === 'run_out'
+          ? 'run out'
+          : `${ball.wicket.type ?? 'out'} b ${ball.bowler}`;
       if (ball.wicket.type !== 'run_out') {
         bowler.wickets += 1;
       }

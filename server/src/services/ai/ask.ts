@@ -222,8 +222,8 @@ export function evaluateAskDeterministically(
   if (facts.innings.length === 0) {
     return {
       kind: 'answered',
-      answer: `Cycle ${facts.cycle} is at 0/0 after 0.0 overs; no balls have been bowled in this cycle yet.`,
-      factsSummary: `Cycle ${facts.cycle}, score 0/0, overs 0.0`,
+      answer: `The match is at 0/0 after 0.0 overs; no balls have been bowled yet.`,
+      factsSummary: `Score 0/0, overs 0.0`,
       allowedNumbers: allAllowed,
     };
   }
@@ -248,7 +248,7 @@ export function evaluateAskDeterministically(
     if (battingEntries.length === 0 && bowlingEntries.length === 0) {
       return {
         kind: 'refused',
-        answer: `${mentionedPlayer} has not batted or bowled yet in Cycle ${facts.cycle} (current Innings ${facts.currentInnings} score ${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs).`,
+        answer: `${mentionedPlayer} has not batted or bowled yet in this match (current Innings ${facts.currentInnings} score ${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs).`,
       };
     }
 
@@ -264,7 +264,7 @@ export function evaluateAskDeterministically(
         `Innings ${bw.innings} bowling: ${bw.stat.wickets}/${bw.stat.runsConceded} in ${bw.stat.overs} overs (econ ${bw.stat.economy})`
       );
     }
-    const ans = `Cycle ${facts.cycle} — ${mentionedPlayer}: ${parts.join('; ')}.`;
+    const ans = `${mentionedPlayer}: ${parts.join('; ')}.`;
     return {
       kind: 'answered',
       answer: ans,
@@ -279,10 +279,10 @@ export function evaluateAskDeterministically(
     if (innNum === 2 && facts.currentInnings === 1) {
       return {
         kind: 'refused',
-        answer: `Cycle ${facts.cycle} Innings 2 has not started yet (Innings 1 score: ${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs).`,
+        answer: `Innings 2 has not started yet (Innings 1 score: ${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs).`,
       };
     }
-    const ans = `Cycle ${facts.cycle} Innings ${innNum} is at 0/0 after 0.0 overs; no balls have been bowled in Innings ${innNum} yet.`;
+    const ans = `Innings ${innNum} is at 0/0 after 0.0 overs; no balls have been bowled in Innings ${innNum} yet.`;
     return {
       kind: 'answered',
       answer: ans,
@@ -303,7 +303,7 @@ export function evaluateAskDeterministically(
     if (!top) {
       return { kind: 'refused', answer: STANDARD_REFUSAL };
     }
-    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${top.name} (${targetCard.battingTeam}) is the top scorer with ${top.runs} runs off ${top.ballsFaced} balls (${top.fours} fours, ${top.sixes} sixes, SR ${top.strikeRate}).`;
+    const ans = `In Innings ${targetCard.innings}, ${top.name} (${targetCard.battingTeam}) is the top scorer with ${top.runs} runs off ${top.ballsFaced} balls (${top.fours} fours, ${top.sixes} sixes, SR ${top.strikeRate}).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -319,7 +319,7 @@ export function evaluateAskDeterministically(
     if (!top) {
       return { kind: 'refused', answer: STANDARD_REFUSAL };
     }
-    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${top.name} leads the bowling figures with ${top.wickets} wicket(s) for ${top.runsConceded} runs in ${top.overs} overs (economy ${top.economy}).`;
+    const ans = `In Innings ${targetCard.innings}, ${top.name} leads the bowling figures with ${top.wickets} wicket(s) for ${top.runsConceded} runs in ${top.overs} overs (economy ${top.economy}).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -337,7 +337,7 @@ export function evaluateAskDeterministically(
         facts.requiredRuns !== null && facts.ballsRemaining !== null
           ? ` Chasing side needs ${facts.requiredRuns} runs from ${facts.ballsRemaining} balls (RRR ${facts.requiredRunRate ?? 0}).`
           : '';
-      const ans = `Cycle ${facts.cycle} is at the innings break: ${inn1Prefix}Innings 2 target is ${facts.target}.${chaseDetail}`;
+      const ans = `Match is at the innings break: ${inn1Prefix}Innings 2 target is ${facts.target}.${chaseDetail}`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
 
@@ -345,7 +345,7 @@ export function evaluateAskDeterministically(
       const scoreText = inn1Card
         ? `${inn1Card.battingTeam} ${inn1Card.score.runs}/${inn1Card.score.wickets} in ${inn1Card.score.overs} overs`
         : `${facts.currentScore.runs}/${facts.currentScore.wickets} in ${facts.currentScore.overs} overs`;
-      const ans = `Cycle ${facts.cycle} is currently in Innings 1 (${scoreText}), so no chase target is set yet.`;
+      const ans = `Match is currently in Innings 1 (${scoreText}), so no chase target is set yet.`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
 
@@ -353,14 +353,14 @@ export function evaluateAskDeterministically(
       activeCard?.battingTeam ?? inn1Card?.bowlingTeam ?? 'Chasing side';
     const chasingScore = activeCard ? activeCard.score : facts.currentScore;
     if (facts.status === 'completed') {
-      const ans = `Cycle ${facts.cycle} Innings 2 target was ${facts.target}. ${chasingTeam} finished at ${chasingScore.runs}/${chasingScore.wickets} (${chasingScore.overs} overs).`;
+      const ans = `Innings 2 target was ${facts.target}. ${chasingTeam} finished at ${chasingScore.runs}/${chasingScore.wickets} (${chasingScore.overs} overs).`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
     const needDetail =
       facts.requiredRuns !== null && facts.ballsRemaining !== null
         ? `, needing ${facts.requiredRuns} runs from ${facts.ballsRemaining} balls (RRR ${facts.requiredRunRate ?? 0})`
         : '';
-    const ans = `Cycle ${facts.cycle} Innings 2 target is ${facts.target}. ${chasingTeam} is at ${chasingScore.runs}/${chasingScore.wickets} (${chasingScore.overs} overs)${needDetail}.`;
+    const ans = `Innings 2 target is ${facts.target}. ${chasingTeam} is at ${chasingScore.runs}/${chasingScore.wickets} (${chasingScore.overs} overs)${needDetail}.`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -385,7 +385,7 @@ export function evaluateAskDeterministically(
 
     if (/(current\s*over|this\s*over)/i.test(ql)) {
       const stateLabel = latestOverComplete ? 'completed' : 'in progress';
-      const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, Over ${latestOver.over} (${stateLabel}) has produced ${latestOver.runs} run(s) and ${latestOver.wickets} wicket(s).`;
+      const ans = `In Innings ${targetCard.innings}, Over ${latestOver.over} (${stateLabel}) has produced ${latestOver.runs} run(s) and ${latestOver.wickets} wicket(s).`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
 
@@ -396,11 +396,11 @@ export function evaluateAskDeterministically(
     if (!completedOver) {
       return {
         kind: 'refused',
-        answer: `No completed over yet in Cycle ${facts.cycle} Innings ${targetCard.innings} (Over ${latestOver.over} is still in progress).`,
+        answer: `No completed over yet in Innings ${targetCard.innings} (Over ${latestOver.over} is still in progress).`,
       };
     }
 
-    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, the most recently completed over (Over ${completedOver.over}) produced ${completedOver.runs} run(s) and ${completedOver.wickets} wicket(s).`;
+    const ans = `In Innings ${targetCard.innings}, the most recently completed over (Over ${completedOver.over}) produced ${completedOver.runs} run(s) and ${completedOver.wickets} wicket(s).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -409,7 +409,7 @@ export function evaluateAskDeterministically(
     if (!targetCard) {
       return emptyTargetInningsAnswer();
     }
-    const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${targetCard.battingTeam} has hit ${targetCard.fours} fours and ${targetCard.sixes} sixes, with ${targetCard.extras.total} extras (${targetCard.extras.wides} wides, ${targetCard.extras.noBalls} no-balls).`;
+    const ans = `In Innings ${targetCard.innings}, ${targetCard.battingTeam} has hit ${targetCard.fours} fours and ${targetCard.sixes} sixes, with ${targetCard.extras.total} extras (${targetCard.extras.wides} wides, ${targetCard.extras.noBalls} no-balls).`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -419,14 +419,14 @@ export function evaluateAskDeterministically(
       return emptyTargetInningsAnswer();
     }
     if (targetCard.fallOfWickets.length === 0) {
-      const ans = `In Cycle ${facts.cycle} Innings ${targetCard.innings}, ${targetCard.battingTeam} has lost 0 wickets (${targetCard.score.runs}/0 in ${targetCard.score.overs} overs).`;
+      const ans = `In Innings ${targetCard.innings}, ${targetCard.battingTeam} has lost 0 wickets (${targetCard.score.runs}/0 in ${targetCard.score.overs} overs).`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
     const fows = targetCard.fallOfWickets
       .slice(-3)
       .map((f) => `${f.wicketNumber}-${f.runs} (${f.batter}, ${f.overs} ov)`)
       .join(', ');
-    const ans = `Cycle ${facts.cycle} Innings ${targetCard.innings}: ${targetCard.score.wickets} wicket(s) fallen. Recent dismissals: ${fows}.`;
+    const ans = `Innings ${targetCard.innings}: ${targetCard.score.wickets} wicket(s) fallen. Recent dismissals: ${fows}.`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 
@@ -442,7 +442,7 @@ export function evaluateAskDeterministically(
     if (facts.status === 'innings_break' && requestedInnings !== 2) {
       const inn1Card = facts.innings.find((i) => i.innings === 1) ?? targetCard;
       if (inn1Card) {
-        const ans = `Cycle ${facts.cycle}, Innings break after Innings 1: ${inn1Card.battingTeam} finished ${inn1Card.score.runs}/${inn1Card.score.wickets} in ${inn1Card.score.overs} overs (RR ${inn1Card.score.runRate}).${chaseSuffix}`;
+        const ans = `Innings break after Innings 1: ${inn1Card.battingTeam} finished ${inn1Card.score.runs}/${inn1Card.score.wickets} in ${inn1Card.score.overs} overs (RR ${inn1Card.score.runRate}).${chaseSuffix}`;
         return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
       }
     }
@@ -452,7 +452,7 @@ export function evaluateAskDeterministically(
         return emptyTargetInningsAnswer();
       }
       const chasingTeam = facts.innings[0]?.bowlingTeam ?? 'Chasing side';
-      const ans = `Cycle ${facts.cycle}, Innings 2: ${chasingTeam} is 0/0 in 0.0 overs (0 balls bowled in Innings 2 yet).${chaseSuffix}`;
+      const ans = `Innings 2: ${chasingTeam} is 0/0 in 0.0 overs (0 balls bowled in Innings 2 yet).${chaseSuffix}`;
       return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
     }
 
@@ -464,7 +464,7 @@ export function evaluateAskDeterministically(
     const battersText = showCrease
       ? ` At the crease: ${facts.currentBatters![0]} & ${facts.currentBatters![1]}; bowler: ${facts.currentBowler}.`
       : '';
-    const ans = `Cycle ${facts.cycle}, Innings ${targetCard.innings}: ${targetCard.battingTeam} is ${targetCard.score.runs}/${targetCard.score.wickets} in ${targetCard.score.overs} overs (RR ${targetCard.score.runRate}).${battersText}${targetCard.innings === 2 || facts.status === 'innings_break' ? chaseSuffix : ''}`;
+    const ans = `Innings ${targetCard.innings}: ${targetCard.battingTeam} is ${targetCard.score.runs}/${targetCard.score.wickets} in ${targetCard.score.overs} overs (RR ${targetCard.score.runRate}).${battersText}${targetCard.innings === 2 || facts.status === 'innings_break' ? chaseSuffix : ''}`;
     return { kind: 'answered', answer: ans, factsSummary: ans, allowedNumbers: allAllowed };
   }
 

@@ -164,12 +164,12 @@ export function useMatchSocket(
 
       setBalls((prev) => {
         if (prev.some((b) => b.seq === incoming.seq)) return prev;
-        // Keep up to 150 latest deliveries in feed; reset view cleanly on cycle boundary
+        // Keep up to 150 latest deliveries in strict descending seq order; reset cleanly on cycle boundary
         const sameCycle =
           prev.length === 0 || prev[0]!.cycle === incoming.cycle
             ? [incoming, ...prev]
             : [incoming];
-        return sameCycle.slice(0, 150);
+        return sameCycle.sort((a, b) => b.seq - a.seq).slice(0, 150);
       });
 
       setMatch((prev) =>

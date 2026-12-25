@@ -94,6 +94,34 @@ describe('AI Commentary & Quota Queue', () => {
         midInningsWicket
       )
     ).toBe('Direct hit! Pranav Patwardhan is run out at 120/6 (17.3).');
+
+    // Non-wicket mid-innings deliveries must also reject premature innings-end or false-wicket framing
+    const midInningsNonWicket = makeBall({
+      over: 17,
+      ballInOver: 1,
+      runsOffBat: 1,
+      totalRuns: 1,
+      wicket: { isWicket: false, type: null, playerOut: null },
+      scoreAfter: { runs: 156, wickets: 6, overs: '16.1', legalBalls: 97, runRate: 9.65 },
+    });
+    expect(
+      validateCommentaryOutput(
+        'Tushar Kamath keeps it tight as Mumbai Mariners finish their innings at 156/6.',
+        midInningsNonWicket
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Sahil Chatterjee strikes immediately as Pritam Naik falls for just one, ending the innings at 156/6.',
+        midInningsNonWicket
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Pranav pushes a single to long-on, taking Mumbai Mariners to 156/6.',
+        midInningsNonWicket
+      )
+    ).toBe('Pranav pushes a single to long-on, taking Mumbai Mariners to 156/6.');
   });
 
   it('produces honest deterministic fallback commentary', () => {

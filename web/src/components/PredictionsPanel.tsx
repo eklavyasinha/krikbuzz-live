@@ -146,8 +146,11 @@ export function PredictionsPanel({
             role="status"
           >
             Innings {lastPredictionResult.innings}, Over {lastPredictionResult.over}:{' '}
-            <strong>{lastPredictionResult.actualRuns} runs</strong> (
-            <span className="mono">{lastPredictionResult.bucket}</span>)
+            <strong>
+              {lastPredictionResult.actualRuns}{' '}
+              {lastPredictionResult.actualRuns === 1 ? 'run' : 'runs'}
+            </strong>{' '}
+            (<span className="mono">{lastPredictionResult.bucket}</span>)
             {user && settledMatchForBanner ? (
               <span className="mono" style={{ fontWeight: 700, marginLeft: 6 }}>
                 · You earned +{settledMatchForBanner.points ?? 0} pts!
@@ -241,7 +244,8 @@ export function PredictionsPanel({
         {existingForOpen && (
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
             Locked prediction for Inn {existingForOpen.innings}, Over {existingForOpen.over}:{' '}
-            <strong className="mono" style={{ color: 'var(--text-primary)' }}>{existingForOpen.bucket}</strong> ({existingForOpen.status})
+            <strong className="mono" style={{ color: 'var(--text-primary)' }}>{existingForOpen.bucket}</strong>{' '}
+            ({existingForOpen.status === 'locked-in' ? 'locked' : existingForOpen.status})
           </div>
         )}
 
@@ -294,7 +298,7 @@ export function PredictionsPanel({
                       ? `+${p.points ?? 0} pts`
                       : p.status === 'void'
                         ? 'void'
-                        : 'locked-in'}
+                        : 'locked'}
                   </span>
                 </div>
               ))}

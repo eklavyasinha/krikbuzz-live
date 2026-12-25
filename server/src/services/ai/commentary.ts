@@ -53,16 +53,12 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
     if (/\b(six|sixer|four|boundary|maximum)\b/i.test(singleLine)) {
       return null;
     }
-    // Reject hallucinated "ends innings" / "all out" while innings continues (e.g. 120/6 at 17.3 ov)
-    if (
-      ball.scoreAfter.wickets < 10 &&
-      ball.scoreAfter.legalBalls < 120 &&
-      /\b(ends?[^.]{0,30}innings|innings ends|all out|wraps? up the innings|innings over)\b/i.test(singleLine)
-    ) {
-      return null;
-    }
   } else {
-    if (/\b(wicket|bowled|caught|lbw|stumped|run[- ]?out|dismissed|out!)\b/i.test(singleLine)) {
+    if (
+      /\b(wicket|bowled|caught|lbw|stumped|run[- ]?out|dismissed|out!|strikes|falls\s+(?:for|to)|clean(?:s|ed)?\s+up|walks\s+back|departs|perishes)\b/i.test(
+        singleLine
+      )
+    ) {
       return null;
     }
 
@@ -97,6 +93,17 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
     }
   }
 
+  // Reject hallucinated "ends/finishes innings" or "all out" on ANY delivery while innings is still live
+  if (
+    ball.scoreAfter.wickets < 10 &&
+    ball.scoreAfter.legalBalls < 120 &&
+    /\b(ends?[^.]{0,35}innings|ending[^.]{0,35}innings|finish(?:es|ed|ing)?[^.]{0,35}(?:innings|on\s+\d)|innings\s+(?:ends|over|concludes)|all\s+out|wraps?\s+up[^.]{0,25}innings)\b/i.test(
+      singleLine
+    )
+  ) {
+    return null;
+  }
+
   // Prevent panic/collapse framing when batting side has lost <= 2 wickets (e.g. 48/1)
   if (
     ball.scoreAfter.wickets <= 2 &&
@@ -121,16 +128,16 @@ export function buildCommentaryPrompt(ball: BallEvent): string {
             ? 'DOT(0r)'
             : `${ball.runsOffBat}r`;
   const inningsStatus =
-    ball.wicket.isWicket && ball.scoreAfter.wickets < 10 && ball.scoreAfter.legalBalls < 120
-      ? 'innings continues'
-      : ball.scoreAfter.wickets <= 2
-        ? 'steady position'
-        : `${ball.scoreAfter.wickets} down`;
-  return `Inn${ball.innings} ${ball.over - 1}.${ball.ballInOver}${ball.legalBall ? '' : '*'} | Bat: ${ball.batter} | Bowl: ${ball.bowler} | Outcome: ${outcomeTag} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} (${ball.scoreAfter.overs}) [${inningsStatus}]`;
+    ball.scoreAfter.wickets < 10 && ball.scoreAfter.legalBalls < 120
+      ? ball.scoreAfter.wickets <= 2
+        ? 'innings LIVE, steady position'
+        : `innings LIVE, ${ball.scoreAfter.wickets} down`
+      : 'innings complete';
+  return `Inn${ball.innings} (${ball.scoreAfter.overs} ov${ball.legalBall ? '' : '*'}) | Bat: ${ball.batter} | Bowl: ${ball.bowler} | Outcome: ${outcomeTag} | ${ball.battingTeam} ${ball.scoreAfter.runs}/${ball.scoreAfter.wickets} [${inningsStatus}]`;
 }
 
 const COMMENTARY_SYSTEM_INSTRUCTION =
-  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Match Outcome strictly (do not call 1r a boundary/six or 6r just a boundary; do not say reeling if <=2 down or innings ends before 10 wickets). Never swap Bat and Bowl.';
+  'Write 1 crisp cricket commentary sentence (max 140 chars) from these ball facts. Match Outcome strictly (never call 1r a boundary/six or 6r a four; never claim wicket/falls/strikes unless Outcome is WICKET; never say innings ends/finishes unless wickets=10 or overs=20.0; never say reeling if <=2 down). Never swap Bat and Bowl.';
 
 export interface CommentaryProviderEntry {
   provider: AiProvider;

@@ -181,15 +181,15 @@ export default function HomePage() {
           aria-hidden={!showMiniScorebar}
         >
           <div className="mini-scorebar-inner tabular">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span className="mono" style={{ fontWeight: 700, color: '#FFFFFF' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+              <span className="mono" style={{ fontWeight: 700, color: '#FFFFFF', flexShrink: 0 }}>
                 {activeBattingShort}
               </span>
-              <span className="display-score" style={{ fontSize: 22, fontWeight: 800, color: '#FFFFFF' }}>
+              <span className="display-score" style={{ fontSize: 21, fontWeight: 800, color: '#FFFFFF', flexShrink: 0 }}>
                 {match.score.runs}/{match.score.wickets}
               </span>
-              <span className="mono" style={{ color: '#D0D5DD', fontSize: 12 }}>
-                ({match.score.overs}) · CRR {match.score.runRate.toFixed(2)}
+              <span className="mono" style={{ color: '#D0D5DD', fontSize: 12, whiteSpace: 'nowrap' }}>
+                ({match.score.overs})<span className="mini-scorebar-crr"> · CRR {match.score.runRate.toFixed(2)}</span>
               </span>
               {match.target !== null && scorecard?.requiredRuns !== null && (
                 <span className="mono hide-mobile-inline" style={{ color: '#98A2B3', fontSize: 12 }}>
