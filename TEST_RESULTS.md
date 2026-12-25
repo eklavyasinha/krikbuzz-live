@@ -1,45 +1,63 @@
-# Krikbuzz Live — Test & Feasibility Gate Results
+# Krikbuzz Live — Verification & Gate Test Results
 
-Status key: **PASS** (executed and passed) · **FAIL** (executed and failed) · **IN PROGRESS** (running in background) · **BLOCKED** (missing external credentials/host) · **NOT RUN** (not yet executed).
-
----
-
-## §25 Feasibility Gate & Live Production Verification (`https://krikbuzz-live-0dki.onrender.com`)
-
-| # | Gate Item | Environment | Status | Measured Result / Notes |
-|---|---|---|---|---|
-| 1 | Render deployment live + Docker build | `https://krikbuzz-live-0dki.onrender.com` & local Docker | **PASS** | Live on `https://krikbuzz-live-0dki.onrender.com` (serving PR #6 `6a0c3af` with `HTTP 200` `/api/health`, `/sw.js`, `/manifest.webmanifest`). PR #6 local `docker build -t krikbuzz-live:final .` PASS (`20/20` steps, `9.7s`, `/` First Load JS `124 kB`); clean `docker build --no-cache` PASS verified earlier in `60.0s` (PR #4) / `61.4s` (PR #3). |
-| 2 | Supabase Free PostgreSQL connect + migrations | Supabase Free | **PASS** | Connected to `aws-0-ap-northeast-1.pooler.supabase.com:5432`, applied `001_init.sql`, `002_core_features.sql`, `003_commentary_provider.sql`, and `004_ai_quota_budget.sql` (`npm run db:init` PASS, `demoLastSeq: 20752`), `EXPLAIN` confirmed `Index Only Scan using uq_balls_match_seq` (`21,392+` live seqs). |
-| 3 | Simulator emits 1 ball every 3s | Live Render (`6a0c3af`) | **PASS** | Confirmed advancing `seq` continuously every 3s across 89+ cycles (`#20939..#21392+` live on `0dki`; `#20974..#20978` in `gate:live`, `#20981..#21366` in live Desktop/Mobile E2E). |
-| 4 | 2-hour live soak test | `https://krikbuzz-live-0dki.onrender.com` | **PASS** | [`docs/soak-report.json`](docs/soak-report.json) (`16:43:26Z–18:43:32Z`, **`7,206,594 ms` = `2h 0m 7s`**): `2,341` balls received (`finalSeq: 2935`), **`0` duplicate seqs**, **`0` missing seq gaps**, `7` reconnect cycles across mid-run live redeploys (`GROQ_API_KEY` + PR #3), `691/691` `/api/health` checks OK (`0` failures), `maxGapBetweenBallsMs: 349,057 ms` across redeploy reconnect window |
-| 5 | WS reconnect retrieves every missed event in order | Live Render (`0dki`, `6a0c3af`) | **PASS** | Post-PR #6 `npm run gate:live -- --http https://krikbuzz-live-0dki.onrender.com`: initial `[20974, 20975]`, disconnected 7s, replayed `[20976, 20977, 20978]` with `0` gaps/dupes. |
-| 6 | Zero duplicate or missing sequence numbers | Local + Live Render (`0dki`) | **PASS** | Verified in `tests/integration/wsReplayRace.test.ts`, 2-hour live soak (`0` dupes/`0` gaps over `2,341` balls), and live `gate:live` / `gate:ws50`. |
-| 7 | 50 concurrent WS clients `< 1000ms` fan-out | Live Render (`0dki`, `6a0c3af`) | **PASS** | Post-PR #6 `npm run gate:ws50 -- --http https://krikbuzz-live-0dki.onrender.com`: `50/50` clients, `3` seqs, `0` dupes/`outOfOrder`, `fanoutSpreadMs`: min `7ms`, p50 `20ms`, p95 `67ms`, **max `67ms`**; `createdToReceiveMs`: min `378ms`, p50 `399ms`, p95 `442ms`, **max `454ms`**. |
-| 8 | Restart and recovery preserve `seq` continuity | Local PGlite disk | **PASS** *(local)* | `tests/integration/restartRecovery.test.ts` + `predictionsChatAsk.test.ts` (`reconcilePendingSettlements`) |
-| 9a | 600-ball / 30-min AI commentary baseline | Gemini API (`gemma-4-26b-a4b-it`, `gemma-4-31b-it`) | **PASS** *(quota-honest)* | [`docs/ai-gate-report.json`](docs/ai-gate-report.json) (`18:37–19:07 IST`, `1,805,190 ms`): `234/600` AI (**39.0%**), `366/600` fallback (**61.0%**), `0` stale drops, `2` rate-limited, `2,198 ms` avg latency (`7.78` RPM), `31,808` in / `7,635` out tokens (`26b`: `212` ok / `292` fail; `31b`: `22` ok / `368` fail) |
-| 9b | 200-ball AI commentary post-optimization benchmark (Gemini-only) | Gemini API (`26b` prioritized + backoff retry + short prompt) | **PASS** *(quota-honest)* | [`docs/ai-gate-report-200.json`](docs/ai-gate-report-200.json) (`22:26–22:36 IST`, `603,591 ms`): `20/200` AI (**10.0%**), `180/200` fallback (**90.0%**), `0` stale drops, `4` rate-limited, `1,872 ms` avg latency, `1,253` in (`62.6` tokens/call) / `556` out tokens (`26b`: `20` ok / `108` fail; `31b`: `0` ok / `70` fail under heavy evening upstream `503 UNAVAILABLE` / `504 DEADLINE_EXCEEDED` load) |
-| 9c | 200-ball dual-provider benchmark (`Gemma -> Groq -> template`) | Gemini + Groq (`qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b`) | **PASS** *(measured)* | [`docs/ai-gate-report-groq-200.json`](docs/ai-gate-report-groq-200.json) (`23:43–23:53 IST`, `602,481 ms`): **`199/200` AI (`99.5%`)**, `1/200` fallback (`0.5%`), **`439 ms` avg latency**, `0` stale drops, `1` rate-limited (`groq: 175 ok / 10 fail`, `gemini: 24 ok / 82 fail`; `qwen3.8-27b`: 62, `gpt-oss-120b`: 60, `allam-2-7b`: 44, `gemma-4-26b`: 24, `gpt-oss-20b`: 9). Free-tier Groq enforces `100` RPD per model (`~400` RPD across 4 models). |
-| 9d | Live 3-pool quota-budgeted commentary longevity (`0dki`, `PR #6`) | Live Render (`Gemma + Groq + Flash Overflow + ai_daily_usage`) | **PASS** *(quota-honest)* | Window 1 (`seq 20939..21026`, `88` settled): **`26/88` AI (`29.5%` overall)** and **`21/30` Key Moments AI (`70.0%`)**, evenly balanced (`gemini-3.5-flash-lite: 6`, `gemini-flash-lite-latest: 6`, `gemini-3-flash-preview: 6`, `gemma-4-26b-a4b-it: 7`, `openai/gpt-oss-20b: 1`); steady-state window (`seq 21293..21389`, `97` settled, hourly Flash cap & pre-exhausted Groq cooldown active): **`23/97` AI (`23.7%`)** from `gemma-4-26b-a4b-it` with `gemini-3.1-flash-lite` reserve intact. |
+All statuses reflect direct measured execution (`PASS` | `FAIL` | `PARTIAL` | `DEFERRED`). No unexecuted or extrapolated numbers are claimed.
 
 ---
 
-## Executed Verification Suites (Latest `main` — PR #6 `6a0c3af`)
+## 1. Local & Container Verification (Commit `2a07c54`)
 
-- **Command:** `npm run typecheck && npm --prefix web exec tsc -- --noEmit && npm run build && npm run build:web`
-  - **PASS** (`0` TS errors, Next.js 15.5.31 static export `6/6` pages, `/` First Load JS `124 kB`, `web/src/app/fonts/*` self-hosted, `/sw.js` & `/manifest.webmanifest` included)
-- **Command:** `npm test` (`vitest run`)
-  - **PASS:** `12/12` test files, **`45/45` tests passed** (covering auth/roles, simulator rules, Postgres restart recovery, WS replay race, 50-client WS load, N+1 zero-overhead query counts, persistent UTC quota budgeting, key-moment priority gating, RPD header exhaustion cooldown, Flash overflow spread, Ask & moderation guards, and G2 AI Innings Summary `<think>` / JSON / decimal-equivalence validation).
-- **Command:** `npm audit --omit=dev` & Git History Secret Scan
-  - **PASS:** `found 0 vulnerabilities`; git full-history scan verified zero leaked `.env` secrets or credentials.
-- **Docker Image Verification:**
-  - `docker build -t krikbuzz-live:final .` **PASS** (`20/20` steps, `9.7s`). Clean `--no-cache` container builds passed earlier on PR #3 (`61.4s`) and PR #4 (`60.0s`).
-- **Final Live Production Verification of PR #6 (`https://krikbuzz-live-0dki.onrender.com`, `6a0c3af`):**
-  - **`gate:live` PASS:** Initial `[20974, 20975]` -> disconnect -> `[20976, 20977, 20978]` with `0` gaps/duplicates.
-  - **`gate:ws50` PASS:** `50/50` clients, `3` seqs, `0` dupes/`outOfOrder`, `fanoutSpreadMs`: min `7ms`, p50 `20ms`, p95 `67ms`, max `67ms`; `createdToReceiveMs`: min `378ms`, p50 `399ms`, p95 `442ms`, max `454ms`.
-  - **Real Headless Chrome PWA Offline Verification PASS:** Loaded `https://krikbuzz-live-0dki.onrender.com/` in real headless Chrome (`swCount: 1`, `swReady: true`, `krikbuzz_offline_snapshot_demo` saved at `39,619 bytes` with score `127/4`), toggled Chromium CDP `Network.emulateNetworkConditions({ offline: true })`, reloaded cleanly to `onLine: false`, rendered cached score `127/4` with visible `"Offline"` pill and `"Offline cached scorecard (saved 15:38) · Live deliveries and predictions resume automatically when reconnected."` banner.
-  - **Live Browser E2E (`1440×900` & `390×844`) PASS:** Verified `#0A0A0B`/`#111113` broadcast UI (zero glow, pure white active chrome, thin `MAR`/`BLZ` accent rails, 12 recent balls in 1 unclipped mobile row), live advancing score (`#20981..#21366`, Cycle #87 -> #89), `/signup` (`Final Render Fan`), Over Challenge lock & `+3 pts` win, Fan Chat `422` abusive block and `201` publish, Ask the Match grounded live score + refusal, Voice Ask fallback note, Scorecard + 3 SVG charts, G2 Innings Recap, and `390px` horizontal zero-overflow across all 5 mobile tabs (`0` console errors).
-  - **Seeded Login Note (`admin@krikbuzz.demo` / `fan@krikbuzz.demo`):** Both seeded rows exist in Supabase DB (`2026-12-24`); Render production holds different seeded passwords from local `.env` (`HTTP 401` on local passwords against `0dki`), so live browser E2E tested authenticated fan flows via `/signup` rather than exposing or overwriting Render production passwords.
-- **CodeRabbit Review Status:**
-  - **PR #1 (`d607e3e`):** 19 review comments resolved and verified before merge.
-  - **PR #3 (`7689651`):** 9 review findings (2 Major, 7 Minor) resolved and verified before merge.
-  - **PR #4 (`a96f4f5`), PR #5 (`b5e46d9`), & PR #6 (`6a0c3af`):** Automated GitHub PR reviews skipped by CodeRabbit (`This repository does not receive automatic reviews because it has fewer than 10 stars`); local CodeRabbit CLI is not installed.
+| Check | Command | Outcome | Measured Result |
+|---|---|---|---|
+| Server & Web Typecheck | `npm run typecheck && npm --prefix web exec tsc -- --noEmit` | **PASS** | `0` errors across backend and `web/` |
+| Production Static + Server Build | `npm run build && npm run build:web` | **PASS** | Next.js `15.5.31` static export (`/` `18.4 kB`, First Load JS `125 kB`, `/login` `109 kB`, `/signup` `109 kB`) |
+| Full Unit & Integration Suite | `npm test` (`vitest run`) | **PASS** | **`12/12` test files, `45/45` tests passed** in `5.32s` (`PGlite` PostgreSQL engine + mock providers) |
+| Clean Container Build | `docker build --no-cache -t krikbuzz-live:final .` | **PASS** | `20/20` Docker build steps completed in **`53.3s`**, self-hosted `.woff2` fonts built network-free |
+| Production Dependency Audit | `npm audit --omit=dev` | **PASS** | **`0` vulnerabilities** |
+
+---
+
+## 2. Live Production Gate & E2E Verification (`https://krikbuzz-live-0dki.onrender.com`, Commit `2a07c54`)
+
+- **Health & Boot Reconciliation (`/api/health`):** **PASS** — `{ "status": "ok", "db": "ok", "simulatorStatus": "running" }` verified live (`lastSeq: 27857..27873+`); startup `reconcileStaleNullCommentary` cleared all `13` historical mid-deploy `commentary IS NULL` rows (`0` stale nulls remaining >20s old).
+- **Seeded Accounts & RBAC Contract:** **PASS**
+  - `POST /api/auth/login` (`admin@krikbuzz.demo` / `KrikbuzzAdmin!26`) -> `200 OK` (`role: "admin"`)
+  - `POST /api/auth/login` (`fan@krikbuzz.demo` / `KrikbuzzFan!26`) -> `200 OK` (`role: "fan"`)
+  - `POST /api/matches/demo/simulate` (`{"action":"resume"}`) -> `401` anonymous / `403` fan / `200` admin
+- **Live Reconnect Replay Gate (`npm run gate:live -- --http https://krikbuzz-live-0dki.onrender.com`):** **PASS**
+  - Disconnected after `27863, 27864` -> reconnected with `?since=27864` -> received exact contiguous deliveries `[27865, 27866, 27867]` with zero gaps or duplicates.
+- **50-Client Live WebSocket Load Gate (`npm run gate:ws50 -- --http https://krikbuzz-live-0dki.onrender.com`):** **PASS**
+  - `50/50` concurrent WebSocket clients connected (`wss://krikbuzz-live-0dki.onrender.com`), `3` complete broadcast sequences delivered, **`0` duplicates, `0` out-of-order deliveries**, fan-out spread `min: 15ms`, `p50: 32ms`, `p95: 96ms`, **`max: 96ms`** (`createdToReceiveMs`: `min: 383ms`, `p50: 407ms`, `p95: 625ms`, `max: 628ms`).
+- **Live Browser E2E — Desktop (`1440×900`):** **PASS**
+  - Zero console errors, zero uncaught page errors, `0px` horizontal overflow (`html/body` width within viewport; header CTA right edge `1264px <= 1440px`).
+  - Verified Light Editorial broadcast hero, `Bowling Attack` displaying live bowler & figures, inviting empty Leaderboard card prior to picks, `Scorecard & Charts` (`Batter`/`Bowler` tables + Momentum/Manhattan/Worm charts), `Demo Fan` login/signout, Over Challenge prediction (`201 OK`, `LOCKED ✓`, clean `locked` status), moderated chat (`422 [FILTERED] personal insult` blocked + `201 OK` clean message), and grounded `Ask the Match` (`200 OK` citing live score without internal `Cycle` prefix).
+- **Live Browser E2E — Mobile Incognito (`390×844`):** **PASS**
+  - Zero console errors, `0px` horizontal overflow (`body/main` width `390px` across Home, Scorecard, Predict, Chat, Ask, and `/signup`).
+  - Verified all `Recent 12 Balls` chips fit inside the `364px` card even with wide extras (`1wd`, `77.8–85.0px` right clearance), flush sticky mini-scorebar (`0px` gap below `54px` header, single-line `BLZ 12/1 (1.1)`), and full visibility of all 6 Scorecard Batting columns (`Batter`, `R`, `B`, `4s`, `6s`, `SR`).
+
+---
+
+## 3. Earlier Continuous Stability & Offline Gates
+
+- **2-Hour Live Soak Test (`docs/soak-report.json`, against `https://krikbuzz-live-0dki.onrender.com`):** **PASS**
+  - Duration: `7,206,594 ms` (`2h 0m 7s`)
+  - Total deliveries received: **`2,341`** (`finalSeq: 2935`)
+  - `duplicateSeqs`: **`0`**, `missingSeqGaps`: **`0`**
+  - Auto-reconnect cycles survived across live mid-run Render redeploys: **`7`**
+  - `/api/health` checks during soak: **`691/691` (`0` failures)**
+- **PWA Offline Scorecard Verification (`PR #6` / `6a0c3af` — Unchanged in `2a07c54`):** **PASS**
+  - Verified in headless Chrome over HTTPS on `https://krikbuzz-live-0dki.onrender.com`: `swReady: true`, offline page reload rendered cached `localStorage` scorecard (`127/4`) + explicit offline banner while `/api/*` and `/ws*` stayed network-only.
+- **CodeRabbit PR Reviews:** **PARTIAL**
+  - PR #1 (`19` findings) and PR #3 (`9` findings) reviewed via CodeRabbit MCP and resolved prior to merge.
+  - PR #4, PR #5, PR #6 remote reviews skipped automatically by CodeRabbit (`repository has < 10 stars`); local CodeRabbit CLI is not installed on the build host.
+
+---
+
+## 4. AI Coverage Measurements (Benchmarks + Live Production `2a07c54`)
+
+| Measurement Run | Dataset / Window | Overall AI % | Key-Moment AI % | Avg AI Latency | Breakdown / Notes |
+|---|---|---|---|---|---|
+| **Baseline Single-Provider Benchmark** (`docs/ai-gate-report.json`) | 600 balls / 30 min (`gemma-4-26b-a4b-it`, `gemma-4-31b-it`) | `39.0%` (`234/600`) | — | `2,198 ms` | `26b`: `212/504`, `31b`: `22/390`; upstream `503`/`504` failures caused `61.0%` fallback |
+| **Peak-Spike Single-Provider Benchmark** (`docs/ai-gate-report-200.json`) | 200 balls | `10.0%` (`20/200`) | — | `1,872 ms` | Proved single hosted provider was a bottleneck under peak `503` spikes |
+| **Dual-Provider Benchmark** (`docs/ai-gate-report-groq-200.json`) | 200 balls (`Gemma` + `Groq`) | **`99.5%` (`199/200`)** | — | **`439 ms`** | `groq: 175`, `gemini: 24`, `fallback: 1` |
+| **Live Production Boot Window (`2a07c54`)** | `/api/health` (`recentWindow` after `74s`) | **`68.4%` (`13/19`)** | **`81.3%` (`13/16`)** | `2,751 ms` (race winner) | `10` raced balls, `31` parallel calls across `gemini`, `gemini-flash`, `groq`, `openrouter`; `0/30` factual contradictions in Supabase post-`2a07c54` audit |
+| **Live Production 200-Ball DB Window** | Supabase `balls` (`seq 27673..27873`) | **`34.5%` (`69/200`)** | **`46.4%` (`58/125`)** | — | Spans rolling redeploy + Groq hitting daily RPD caps cleanly: `gemma-26b` (`29`), `gemini-3.5-flash-lite` (`24`), `groq` (`12`), `openrouter` (`4`), deterministic `fallback` (`131`) |

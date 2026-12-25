@@ -1,101 +1,153 @@
 # Krikbuzz Live
 
-Real-time T20 cricket match centre with sub-second WebSocket fan-out, reconnect missed-ball replay, per-over predictions & leaderboard, moderated fan chat, and grounded AI commentary & Q&A.
+**Real-time AI-powered cricket match center** combining an always-live 3-second T20 simulator, WebSocket sequence-replay with zero-gap recovery, an OmniRoute parallel multi-provider AI commentary engine, over-by-over predictions with live leaderboard scoring, moderated fan chat, and database-grounded match Q&A.
 
-- **Live Deployment:** `https://krikbuzz-live-0dki.onrender.com` (Render Free Docker web service + Supabase Free PostgreSQL + UptimeRobot 5-minute `/api/health` pinger)
+> **Live Production App:** [https://krikbuzz-live-0dki.onrender.com](https://krikbuzz-live-0dki.onrender.com)  
+> **Health Endpoint:** [https://krikbuzz-live-0dki.onrender.com/api/health](https://krikbuzz-live-0dki.onrender.com/api/health)  
+> **Repository:** [https://github.com/eklavyasinha/krikbuzz-live](https://github.com/eklavyasinha/krikbuzz-live)
 
----
+### Seeded Demo Accounts (Verified Live)
 
-## Tech Stack (Zero-Budget Architecture)
-
-- **Backend & Realtime:** Node.js 22+ · Express · TypeScript · `ws` WebSocket hub
-- **Simulator:** In-process drift-corrected 3-second T20 delivery engine with PostgreSQL lease lock, monotonic sequence continuity, and persisted state recovery
-- **Database:** PostgreSQL (`pg` parameterized queries + numbered SQL migrations `001_init.sql`, `002_core_features.sql`, `003_commentary_provider.sql`, and `004_ai_quota_budget.sql`) hosted on **Supabase Free** (local test fallback uses `@electric-sql/pglite` only when `DATABASE_URL` is absent in dev/test)
-- **Frontend:** Next.js 15 (React + TypeScript, `output: 'export'` with self-hosted `.woff2` fonts via `next/font/local` served from Express in production, `#0A0A0B`/`#111113` hairline dark broadcast UI, centered `60–108px` condensed scoreboard, thin `MAR` teal `#36B6A0` / `BLZ` gold `#E8B84E` team identity accents, Win Probability estimate bar, Last-10-Overs Momentum strip, Manhattan & Run-Rate Worm charts, Over Challenge tiles, podium Leaderboard, sticky mini-scorebar, mobile 5-tab bottom bar, P4 **PWA Offline Scorecard** snapshot + service worker, and **Voice Ask** microphone input)
-- **AI:** Quota-budgeted 3-pool commentary failover (`gemini` Gemma 4 -> `groq` high-impact failover -> `gemini-flash` `v1beta` high-impact overflow -> deterministic template) tracked persistently in `ai_daily_usage`, while reserving `gemini-3.1-flash-lite` exclusively for Chat Moderation, Ask the Match, and G2 Innings Summaries. Every ball stores honest `commentary_source`, `commentary_provider`, and `commentary_model`.
-- **Hosting:** Portable offline-font Docker single-service deployment on **Render Free** + external `/api/health` monitor ([UPTIME_SETUP.md](docs/UPTIME_SETUP.md))
+| Role | Email | Password | Permissions |
+|---|---|---|---|
+| **Admin** | `admin@krikbuzz.demo` | `KrikbuzzAdmin!26` | Simulator controls (`start` / `pause` / `resume` / `step`) + all fan features |
+| **Fan** | `fan@krikbuzz.demo` | `KrikbuzzFan!26` | Over predictions, leaderboard, fan chat, Ask the Match (`POST /simulate` returns `403`) |
 
 ---
 
-## Implemented API & WebSocket Endpoints
+## Final Production UI
 
-| Endpoint | Contract | Auth / Role |
-|---|---|---|
-| `GET /api/health` | `200 { "status": "ok", ... }` | Public |
-| `GET /api/health/ready` *(extension)* | `200` if DB healthy, `503` if DB unreachable | Public |
-| `POST /api/auth/signup` | `201 { token, user }` (always `fan`) | Public (IP rate-limited) |
-| `POST /api/auth/login` | `200 { token, user }` / `401` generic error | Public (IP rate-limited) |
-| `GET /api/auth/me` *(extension)* | `200 { user }` | Bearer JWT |
-| `GET /api/matches` | `200 { matches }` (`demo` always live) | Public |
-| `GET /api/matches/:id/balls?since=<seq>` | `200 { balls, lastSeq, hasMore }` (cap 500) | Public |
-| `GET /api/matches/:id/scorecard` *(extension)* | `200 { match, scorecard, openWindow, inningsSummaries }` | Public |
-| `POST /api/matches/:id/simulate` | `{ action?: 'step'\|'start'\|'pause'\|'resume' }` | Admin Bearer JWT |
-| `POST /api/matches/:id/predictions` | `201 { prediction }` (next over before first ball) | Bearer JWT |
-| `GET /api/matches/:id/predictions/me` *(extension)* | `200 { predictions }` (active cycle) | Bearer JWT |
-| `GET /api/matches/:id/leaderboard` | `200 { leaderboard }` (active cycle, top 100) | Public |
-| `POST /api/matches/:id/chat` | `201 { message }` / `422` abusive / `429` (>5/10s) | Bearer JWT |
-| `GET /api/matches/:id/chat?limit=&before=` *(extension)* | `200 { messages }` | Public |
-| `POST /api/matches/:id/ask` | `200 { answer }` (grounded or honest refusal; 10/min) | Bearer JWT |
-| `WS /ws?matchId=<id>&since=<seq>` | Live `ball`, `commentary`, `chat`, `prediction_result`, `leaderboard`, `innings_summary` (G2), `system` events + replay catch-up | Public |
+### Desktop (`1440×900` — Light Editorial Broadcast Desk)
+
+![Krikbuzz Live Desktop UI](docs/screenshots/live-desktop-1440x900.png)
+
+### Mobile (`390×844` — Native App Layout, Sticky Scorebar, 5-Tab Bottom Dock)
+
+<img src="docs/screenshots/live-mobile-390x844.png" alt="Krikbuzz Live Mobile UI at 390x844" width="390" />
 
 ---
 
-## Local Development
+## Implemented Features & Honest Status
+
+### Mandatory (M1–M7) — **ALL PASS (Live Verified)**
+- **M1 — Health, Postgres Schema & Auth (`200`/`201`/`401`/`403`):** `GET /api/health` (`< 50ms`, LLM-independent), 4 numbered PostgreSQL migrations (`users`, `matches`, `balls`, `predictions`, `chat_messages`, `simulator_lock`, `innings_summaries`, `ai_daily_usage`), `bcryptjs` password hashing, `HS256` JWT Bearer auth, idempotent seeding (`ADMIN_*` & `DEMO_FAN_*`), and IP rate limiting.
+- **M2 — Always-Live T20 Match Engine & Single-Leader Simulator:** 3-second tick generating fictional squads **Mumbai Mariners (`MAR`)** vs **Bengaluru Blazers (`BLZ`)**, full cricket laws (dots/1s/2s/3s/4s/6s, wides/no-balls/byes/leg-byes, wickets, strike rotation, non-consecutive bowler rule, innings break & target chase, infinite cycle rollover with monotonic `seq`), Postgres lease lock (`simulator_lock`), REST history (`/api/matches`, `/api/matches/:id/balls?since=`), and admin-only `/api/matches/:id/simulate`.
+- **M3 — WebSocket Fan-Out & Reconnect Replay (`WS /ws?matchId=demo&since=<seq>`):** Direct in-memory fan-out (`15–96ms` spread across 50 live clients on Render) paired with replay/live buffer race elimination, match isolation (`4404`), slow-consumer backpressure termination, 30s heartbeat ping/pong, client exponential backoff with jitter, and REST fallback gap fill.
+- **M4 — Over Predictions & Leaderboard:** Next-over run-bucket picks (`0-5`, `6-10`, `11+`), server-side first-ball lock (`409` once over opens), unique constraint per user/cycle/innings/over (`409`), idempotent transactional scoring (`+10` exact / `+3` adjacent / `0` miss / `void` on unplayed overs), real-time `prediction_result` WS broadcast, and live Top-100 / Top-20 podium leaderboard.
+- **M5 — Moderated Fan Chat:** Authenticated chat (`1–500` chars), `5 msgs / 10s` per-user rate limiting (`429` + `Retry-After`), pre-accept LLM moderation (`gemini-3.1-flash-lite`) returning `422` (`[FILTERED]`) for abuse without saving to DB or broadcasting, local safety pre-filter + 2.5s timeout fallback, and persisted cursor pagination surviving refreshes.
+- **M6 — Non-Blocking AI Commentary & Database-Grounded Ask the Match:**
+  - Async per-ball commentary queue keyed by `seq` (never delays live ball scoring/WS), factual contradiction validator (rejects wrong scores, swapped batters/bowlers, unbacked dismissals, or premature innings-end phrasing), honest `commentary_source` (`'ai'` | `'fallback'`), `commentary_provider`, and `commentary_model` persistence, plus boot/periodic orphan cleanup (`reconcileStaleNullCommentary`).
+  - `POST /api/matches/:id/ask` computes deterministic SQL/scorecard facts first, validates every number and squad player attribution strictly against Postgres state, refuses unanswerable/out-of-scope questions with HTTP `200`, and isolates `gemini-3.1-flash-lite` quota so chat/Q&A keep working even when high-volume commentary saturates free tiers.
+- **M7 — Light Editorial Broadcast UI & Self-Hosted Webfonts:** Warm ivory canvas (`#F6F4EF`) + `#101828` dark broadcast hero block, `MAR` (`#0E9594`) vs `BLZ` (`#D9930D`) team accents, coral `LIVE` indicator (`#FF5C39`), self-hosted `.woff2` `Barlow Condensed` + `Inter` + `JetBrains Mono` (`next/font/local`, zero build-time network dependency), logistic `Win Probability (Est.)` bar, Last-10-Overs Momentum strip, SVG Manhattan & Innings Progression Worm charts, flush sticky mobile mini-scorebar, and `prefers-reduced-motion` support.
+
+### Good-to-Have & Bonus Features
+- **G2 — AI Innings Summary (`PASS` Live Verified):** Automatically generates **3 strictly grounded highlights** (top scorer, best bowler, turning-point over) at innings completion (`innings_summaries`, `innings_summary` WS event, persistent recap card on Live/Scorecard).
+- **Bonus — PWA Offline Scorecard (`PASS` Verified Live on PR #6 / Unchanged in `2a07c54`):** Installable `manifest.webmanifest`, `/sw.js` with network-only `/api/*` & `/ws*` bypass (`Cache-Control: no-cache`), and `localStorage` offline snapshot recovery banner (`Offline cached scorecard`).
+- **Bonus — Voice Ask (`PARTIAL` — Code Verified):** Optional Web Speech API microphone toggle in `AskPanel` with graceful feature-detection fallback (physical microphone permission unverified in headless browsers).
+- **G1 — Multi-Instance Redis Pub/Sub (`DEFERRED` / Intentional Cut):** Kept intentionally off (`REDIS_URL` unset) for single-instance Render Free stability rather than adding an unprovisioned dependency.
+
+---
+
+## Architecture Overview & Tech Stack
+
+- **Backend:** Node.js `22`, Express `4`, TypeScript `7`, `ws` WebSocket server, `pg` parameterized PostgreSQL driver
+- **Database:** Supabase Free PostgreSQL (4 SQL migrations in [server/db/migrations/](server/db/migrations/), plus local `@electric-sql/pglite` non-production test fallback)
+- **Frontend:** Next.js `15.5` static export (`output: 'export'` served directly by Express in production, zero split-origin WS issues), self-hosted `.woff2` fonts
+- **AI Router & Providers (`server/src/services/ai/`):** `@google/genai` (`3.12.0` via Google AI Studio), Groq OpenAI-compatible API, OpenRouter `:free` OpenAI-compatible API
+- **Container & Hosting:** Multi-stage `node:22-alpine` [Dockerfile](Dockerfile) deployed on Render Free (`render.yaml`) with UptimeRobot 5-minute external `/api/health` monitoring (note: Render Free does not guarantee 24/7 SLA).
+
+Deep architecture, SQL schema, WebSocket replay race protocol, OmniRoute router state machine, and 100k-fan scaling design are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Actual Measured Results & Benchmarks
+
+Full logs and commands live in [TEST_RESULTS.md](TEST_RESULTS.md). Summary of latest observed measurements on commit `2a07c54` and preceding gates:
+
+| Verification Check | Target | Status | Measured Result |
+|---|---|---|---|
+| TypeScript & Next.js Static Build | Local (`2a07c54`) | **PASS** | `tsc` server + `web` clean; `/` First Load JS `125 kB` |
+| Unit & Integration Suite (`npm test`) | Local PGlite (`2a07c54`) | **PASS** | **`12/12` files, `45/45` tests passed** in `5.32s` |
+| Clean Docker Build (`docker build --no-cache`) | Local (`2a07c54`) | **PASS** | `20/20` stages built in **`53.3s`**, zero font network calls |
+| Production Dependency Audit (`npm audit --omit=dev`) | Local (`2a07c54`) | **PASS** | **`0` vulnerabilities** |
+| Live WebSocket Reconnect Replay (`gate:live`) | `0dki` (`2a07c54`) | **PASS** | Exact continuous sequence replay across reconnect (`27863, 27864 -> 27865..27867`) |
+| 50-Client WS Load Fan-Out (`gate:ws50`) | `0dki` (`2a07c54`) | **PASS** | `50/50` clients, `0` dupes, `0` gaps, **`15–96 ms`** fan-out spread (`383–628 ms` total E2E) |
+| 2-Hour Continuous Live Soak (`docs/soak-report.json`) | `0dki` (`ee03bf1`) | **PASS** | `7,206,594 ms`, **`2,341` balls**, `0` dupes/gaps, `7` reconnect recoveries, `691/691` `/api/health` OK |
+| Desktop (`1440×900`) & Mobile (`390×844`) Live E2E | `0dki` (`2a07c54`) | **PASS** | `0` console errors, `0px` horizontal overflow, flush sticky mini-scorebar (`0px` gap), auth/predictions/chat `422`+`201`/Ask/scorecard verified |
+| Dual-Provider AI Benchmark (`docs/ai-gate-report-groq-200.json`) | 200-ball suite | **PASS** | **`199/200` AI (`99.5%`)**, `439 ms` avg AI latency (`groq: 175`, `gemini: 24`) |
+| Baseline 600-Ball Gemma Benchmark (`docs/ai-gate-report.json`) | 30-min / 600 balls | **PASS** | `234/600` AI (`39.0%`) / `366/600` fallback (`61.0%`), `2,198 ms` avg AI latency |
+| **Live Production AI Window (`2a07c54` Boot)** | `0dki` (`/api/health`) | **PASS** | **`13/19` AI (`68.4%`)**, **`13/16` Key Moments (`81.3%`)**, `2,751 ms` avg race winner latency (`0/30` factual contradictions) |
+| **Live Production 200-Ball DB Window** | Supabase `27673..27873` | **PASS** | **`69/200` AI (`34.5%`)**, **`58/125` Key Moments (`46.4%`)** spanning deploy overlap & Groq daily cap exhaustion (never blocks 3s loop) |
+
+### Honest AI Free-Tier Quota Strategy
+At 3-second delivery ticks (`~28,800 balls/day`), **no single free LLM key covers 100% of balls continuously over 24 hours**:
+- **Commentary Chain (4 Pools, UTC-Day Paced + OmniRoute Parallel Racing):**
+  1. **Pool 1 — Gemini Gemma (`gemma-4-26b-a4b-it`):** All balls (`~14,000/day` budget; slow/dead `gemma-4-31b-it` excluded).
+  2. **Pool 2 — Gemini Flash Overflow (`gemini-3.5-flash-lite` `400/day`, `gemini-3-flash-preview` `16/day`):** Key Moments only (wickets, boundaries, over-ends, openers, death overs).
+  3. **Pool 3 — Groq Llama/Qwen/GPT-OSS Pool (`80/day` GPT-OSS caps, shared free-tier `100` RPD):** Key Moments only, auto-exhausted cleanly via headers until UTC midnight.
+  4. **Pool 4 — OpenRouter `:free` Reserve (`nvidia/nemotron-3.5-lightning:free`, `nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nemotron-3.5-super-vl:free` — shared `40/day` guard inside 50 free reqs/day):** Key Moments surgical backup.
+  5. **Deterministic Cricket Fallback Template:** Always labels `commentary_source: 'fallback'` (`Fallback` pill in UI) whenever AI pools rate-limit, timeout, fail factual checks, or hit daily caps.
+- **Hard Reserve Isolation:** `gemini-3.1-flash-lite` (`500 RPD` free tier) is strictly reserved exclusively for **Moderation**, **Ask the Match**, and **Innings Summary (G2)** so fan-facing interactive AI never starves.
+
+---
+
+## Run Locally
 
 ```bash
-cp .env.example .env
+# 1. Install backend + frontend dependencies
 npm install
 npm --prefix web install
-npm run typecheck
-npm run build:all
+
+# 2. Configure environment variables (.env is gitignored)
+cp .env.example .env
+# Fill DATABASE_URL, JWT_SECRET (>=32 chars), ADMIN_PASSWORD, DEMO_FAN_PASSWORD, and GEMINI_API_KEY
+
+# 3. Apply Supabase / Postgres SQL migrations (001 through 004)
+npm run db:init
+
+# 4. Run full test suite (runs against isolated local PGlite without touching live DB)
 npm test
-npm run dev
-```
 
-When `DATABASE_URL` is unset in `development` or `test`, the server runs on a clearly logged local `@electric-sql/pglite` PostgreSQL fallback. Production (`NODE_ENV=production`) strictly requires `DATABASE_URL` and `JWT_SECRET`. Docker builds require zero external font downloads thanks to self-hosted `.woff2` assets under `web/src/app/fonts/`.
+# 5. Build and start full-stack server (API + WS + Simulator + static Next.js frontend)
+npm run build:all
+npm start
+# App serves on http://localhost:4000
+```
 
 ---
 
-## Evaluator Test Logins
+## Environment Variables Reference (Names Only)
 
-- **Self-service Fan account (live right now):** Create any fan account immediately at [`https://krikbuzz-live-0dki.onrender.com/signup`](https://krikbuzz-live-0dki.onrender.com/signup) (or `POST /api/auth/signup`) to test Over Challenge predictions, Leaderboard scoring, Moderated Chat (`422` abusive block & `201` publish), Ask the Match, and Voice Ask.
-- **Seeded evaluation accounts (`admin` & `demo fan`):** Both `admin@krikbuzz.demo` (role `admin`, required for `POST /api/matches/demo/simulate`) and `fan@krikbuzz.demo` (role `fan`) are seeded in Supabase PostgreSQL from Render environment secrets (`ADMIN_EMAIL` / `ADMIN_PASSWORD`, `DEMO_FAN_EMAIL` / `DEMO_FAN_PASSWORD`). Per repository security hygiene, production Render passwords are never committed to public Git or this `README.md`; working seeded credentials are supplied privately in the competition submission form (and can be updated in Render Dashboard at any time by setting `RESET_SEED_PASSWORDS=true` for one deploy).
+| Variable | Required | Purpose |
+|---|---|---|
+| `PORT` | Optional | HTTP/WS port (`4000` default; Render sets dynamically) |
+| `NODE_ENV` | Required in prod | `development` \| `production` \| `test` (forbids PGlite fallback in `production`) |
+| `TRUST_PROXY_HOPS` | Recommended prod | Reverse-proxy hop count for rate limiting (`1` on Render) |
+| `CORS_ORIGIN` | Recommended prod | Allowed browser origin (`https://krikbuzz-live-0dki.onrender.com`) |
+| `APP_BASE_URL` | Optional | Canonical public server URL |
+| `DATABASE_URL` | Required in prod | Supabase Free PostgreSQL connection URI |
+| `JWT_SECRET` | Required in prod | 32+ character `HS256` signing secret |
+| `JWT_EXPIRES_IN` | Optional | JWT lifetime (default `7d`) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Startup seed | Initial seeded admin credentials (`RESET_SEED_PASSWORDS=true` to overwrite on boot) |
+| `DEMO_FAN_EMAIL`, `DEMO_FAN_PASSWORD`, `DEMO_FAN_NAME` | Startup seed | Initial seeded fan credentials |
+| `AI_COMMENTARY_PROVIDER`, `AI_COMMENTARY_MODELS` | Optional | Primary commentary pool config |
+| `AI_COMMENTARY_RPM`, `AI_COMMENTARY_CONCURRENCY`, `AI_COMMENTARY_TIMEOUT_MS` | Optional | Primary commentary rate/concurrency/timeout guards |
+| `AI_FLASH_COMMENTARY_MODELS`, `AI_FLASH_LITE_DAILY`, `AI_FLASH_PREVIEW_DAILY` | Optional | Key-moment Gemini Flash overflow pool config |
+| `AI_GROQ_MODELS`, `AI_GROQ_RPM`, `AI_GROQ_TIMEOUT_MS`, `AI_GROQ_COMMENTARY_DAILY_PER_MODEL` | Optional | Key-moment Groq pool config |
+| `AI_OPENROUTER_MODELS`, `AI_OPENROUTER_RPM`, `AI_OPENROUTER_TIMEOUT_MS`, `AI_OPENROUTER_DAILY_LIMIT` | Optional | Key-moment OpenRouter `:free` shared daily budget |
+| `AI_MODERATION_PROVIDER`, `AI_MODERATION_MODEL` | Optional | Reserved moderation model (`gemini-3.1-flash-lite`) |
+| `AI_ASK_PROVIDER`, `AI_ASK_MODEL` | Optional | Reserved Ask/G2 model (`gemini-3.1-flash-lite`) |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Runtime keys | Provider API keys (omit any optional key for graceful pool skip) |
+| `REDIS_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Optional P4 | Reserved for optional multi-instance Redis / Push |
 
 ---
 
-## Free-Tier AI Quota Audit & Longevity Strategy
+## Documentation Index
 
-At **1 delivery every 3 seconds continuously (`28,800` balls/day)**, free-tier APIs cannot cover 100% of routine deliveries 24/7 once Groq daily caps (`100` RPD/model) or Gemini upstream `503`/`504` demand spikes intervene. Instead of burning all free daily quota in ~20 minutes overnight, PR #6 introduces persistent UTC-day quota budgeting (`QuotaBudgetTracker` + PostgreSQL `ai_daily_usage`), cumulative hourly pacing, and **Key-Moment impact tiering**:
-
-| Pool | Provider & Models | Measured Free-Tier Limits | Budgeted Cap & Allowed Scope | Role |
-|---|---|---|---|---|
-| **Pool 1 (Primary)** | Gemini: `gemma-4-26b-a4b-it`, `gemma-4-31b-it` | `30 RPM / 16K TPM / 14,400 RPD` each (intermittent `503`/`504` at peak load) | `14,000/day`, unpaced, **all balls** (`26b` prioritized) | Primary live commentary |
-| **Pool 2 (Failover)** | Groq: `qwen/qwen3.8-27b`, `allam-2-7b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b` | `100 RPD / 8,000 TPM` each (`400 RPD` combined; zero HTTP header headroom past `100`) | `90/day/model` (`utc_day_cumulative`), **High-Impact Key Moments only** | Instant failover on Gemma errors |
-| **Pool 3 (Overflow)** | Gemini `v1beta`: `gemini-3.5-flash-lite`, `gemini-flash-lite-latest`, `gemini-3-flash-preview` | Audited active `200 OK` (~`790–1,430 ms` on `generateContent` `MINIMAL` thinking) | `60/day/model` (`<= 6/hr/model`, `180/day` combined), **High-Impact Key Moments only** | Steady hourly backup for key moments |
-| **Protected Reserve** | Gemini: `gemini-3.1-flash-lite` | `15 RPM / 250K TPM / 500 RPD` | **100% excluded from commentary queue** | Chat Moderation, Ask & G2 Recap only |
-
-- **High-Impact Key Moments (`classifyBallPriority`):** Wickets, `4`s, `6`s, over-end balls (`.6`), innings openers (`1.1`), and 2nd-innings death overs (`19`–`20`). Routine balls fall back cleanly to deterministic templates whenever Pool 1 (`Gemma`) is cooling down, never mislabeling templates as AI.
-- **Measured Results:**
-  - Controlled 200-ball dual-provider benchmark (`docs/ai-gate-report-groq-200.json`): **`199/200` AI (`99.5%`)**, `439 ms` avg latency.
-  - Pre-budgeting exhaustion live baseline (`#20521..#20621`): `24/90` settled AI (`26.7%`).
-  - Post-fix (`PR #6`, `6a0c3af`) live production window `1` (`#20939..#21026`, `88` settled): **`26/88` AI (`29.5%` overall)** and **`21/30` Key Moments AI (`70.0%`)**, evenly spread across `gemini-3.5-flash-lite` (`6`), `gemini-flash-lite-latest` (`6`), `gemini-3-flash-preview` (`6`), `gemma-4-26b-a4b-it` (`7`), and `openai/gpt-oss-20b` (`1`).
-  - Subsequent live steady-state window (`#21293..#21389`, `97` settled, while pre-exhausted Groq awaited UTC reset and hourly Flash cap preserved future hours): **`23/97` AI (`23.7%`)** purely from `gemma-4-26b-a4b-it`, with `gemini-3.1-flash-lite` intact.
-
-## Gate & Benchmark Scripts
-
-```bash
-npm run db:init                                      # Run SQL migrations & EXPLAIN check
-npm run gate:ws50 -- --http http://localhost:4000    # 50-client WS fan-out latency benchmark
-npm run gate:soak -- --http http://localhost:4000    # 2-hour continuous soak & reconnect check
-npm run gate:ai                                      # 600-ball AI commentary quota benchmark
-npm run gate:live -- --http http://localhost:4000    # Live health + reconnect replay check
-```
-
-## Documentation
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System design, database schema, WebSocket replay protocol, AI quota & failure policies, scaling analysis
-- [TEST_RESULTS.md](TEST_RESULTS.md) — Honest measured live & local test and gate results
-- [docs/REQUIREMENT_CHECKLIST.md](docs/REQUIREMENT_CHECKLIST.md) — Live requirement-to-file-to-test matrix
-- [docs/DECISION_LOG.md](docs/DECISION_LOG.md) — Engineering decisions & trade-offs
-- [docs/AI_USAGE_LOG.md](docs/AI_USAGE_LOG.md) — Honest AI usage & verification log
-- [docs/UPTIME_SETUP.md](docs/UPTIME_SETUP.md) — External monitor & sleep-mitigation notes
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Schema, monotonic WebSocket replay protocol, Win Probability estimate, OmniRoute parallel router, and 100k-fan scaling blueprint
+- [TEST_RESULTS.md](TEST_RESULTS.md) — Latest measured verification runs, live benchmarks, and gate transcripts
+- [docs/REQUIREMENT_CHECKLIST.md](docs/REQUIREMENT_CHECKLIST.md) — Competition requirement → implementation → test mapping
+- [docs/DECISION_LOG.md](docs/DECISION_LOG.md) — Chronological engineering tradeoffs and design decisions
+- [docs/AI_USAGE_LOG.md](docs/AI_USAGE_LOG.md) — Transparent AI tooling, bugs caught, and review log
+- [docs/AUDIT_AND_GATE.md](docs/AUDIT_AND_GATE.md) — Phase 0 feasibility audit and gate record
+- [docs/UPTIME_SETUP.md](docs/UPTIME_SETUP.md) — External health-check ping configuration and sleep notes
