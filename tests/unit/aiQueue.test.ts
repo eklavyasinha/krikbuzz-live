@@ -15,7 +15,11 @@ import {
   buildCommentaryProviderEntries,
   buildDefaultQuotaSpecs,
 } from '../../server/src/services/ai/provider.js';
-import { QuotaBudgetTracker, classifyBallPriority } from '../../server/src/services/ai/quotaBudget.js';
+import {
+  QuotaBudgetTracker,
+  classifyBallPriority,
+  computeIstWeightedDayFraction,
+} from '../../server/src/services/ai/quotaBudget.js';
 import { QuotaRepository } from '../../server/src/repositories/quotaRepo.js';
 import type { BallEvent } from '../../server/src/types/match.js';
 
@@ -773,5 +777,75 @@ describe('AI Commentary & Quota Queue', () => {
     const res = await ballRepo.getBallsSince('demo', 0);
     expect(res.balls.every((b) => b.commentarySource === 'ai' && b.commentaryModel === 'gemini-3.5-flash-lite')).toBe(true);
     await db.close();
+  });
+
+  it('weights quota toward IST evaluator hours (08:00-23:00 IST) and recovers Gemini Flash caps after 08:00 UTC PST reset instead of locking dailyLimit=7', async () => {
+    // 07:41 IST = 02:11 UTC -> inside pre-waking 00:00-02:30 UTC band (<5% spent overnight)
+    const morningPreWake = Date.UTC(2026, 11, 26, 2, 11, 0);
+    // 10:00 IST = 04:30 UTC -> waking IST band (~17% allowance, ramping fast through 23:00 IST)
+    const ist10am = Date.UTC(2026, 11, 26, 4, 30, 0);
+    // 20:00 IST = 14:30 UTC -> ~77% of daily budget unlocked for evaluator hours (not 60% linear)
+    const ist8pm = Date.UTC(2026, 11, 26, 14, 30, 0);
+    expect(computeIstWeightedDayFraction(morningPreWake)).toBeLessThan(0.05);
+    expect(computeIstWeightedDayFraction(ist10am)).toBeGreaterThan(0.16);
+    expect(computeIstWeightedDayFraction(ist8pm)).toBeGreaterThan(0.75);
+
+    const tracker = new QuotaBudgetTracker([
+      {
+        provider: 'gemini-flash',
+        model: 'gemini-3.5-flash-lite',
+        dailyLimit: 400,
+        pacingMode: 'utc_day_cumulative',
+        hourlyCap: 25,
+        minDailyBuffer: 10,
+        allowedPriorities: 'high_only',
+      },
+      {
+        provider: 'openrouter',
+        model: 'nvidia/nemotron-3.5-lightning:free',
+        dailyLimit: 40,
+        sharedProviderDailyCap: 40,
+        sharedProviderHourlyCap: 3,
+        pacingMode: 'utc_day_cumulative',
+        hourlyCap: 3,
+        minDailyBuffer: 4,
+        allowedPriorities: 'high_only',
+      },
+    ]);
+    const router = new QuotaAwareAiQueue({
+      providerPools: [
+        { providerName: 'gemini-flash', models: ['gemini-3.5-flash-lite'], maxRpm: 600 },
+        { providerName: 'openrouter', models: ['nvidia/nemotron-3.5-lightning:free'], maxRpm: 600 },
+      ],
+      concurrency: 1,
+      budgetTracker: tracker,
+    }).router;
+
+    // Reproduce 00:05 UTC (05:35 IST) PST-carryover 429 RPD_EXHAUSTED after just 7 attempts:
+    const pstCarryoverAt = Date.UTC(2026, 11, 26, 0, 5, 0);
+    for (let i = 0; i < 7; i++) {
+      tracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', pstCarryoverAt);
+    }
+    router.recordFailure(
+      'gemini-flash',
+      'gemini-3.5-flash-lite',
+      new Error('429 RPD_EXHAUSTED RETRY_AFTER_MS=28500000 PerDay'),
+      pstCarryoverAt
+    );
+
+    // Must pause until PST reset (~08:00 UTC) WITHOUT destroying dailyLimit down to 7
+    const pausedSnap = tracker.getSnapshot(Date.UTC(2026, 11, 26, 2, 11, 0)).models[0]!;
+    expect(pausedSnap.dailyLimit).toBe(400);
+    expect(pausedSnap.dailyExhausted).toBe(true);
+
+    // After PST reset (~08:01 UTC = 13:31 IST -> past 28530s retryTarget): recovers cleanly with remaining 393
+    const afterPstReset = pstCarryoverAt + 28_600_000;
+    const recoveredSnap = tracker.getSnapshot(afterPstReset).models[0]!;
+    expect(recoveredSnap.dailyExhausted).toBe(false);
+    expect(recoveredSnap.dailyLimit).toBe(400);
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3.5-flash-lite', 'high', afterPstReset, 'failover')).toBe(true);
+    expect(router.getSnapshot(afterPstReset).models[0]?.state).toBe('half_open');
+    router.recordSuccess('gemini-flash', 'gemini-3.5-flash-lite', 300);
+    expect(router.getSnapshot(afterPstReset).models[0]?.state).toBe('healthy');
   });
 });

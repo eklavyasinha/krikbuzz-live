@@ -348,16 +348,36 @@ export class OmniRouter {
 
       if (health) {
         if (isDailyExhausted) {
-          this.budgetTracker?.tightenDailyLimitOnExhaustion(providerName, model, now);
+          const isGeminiFamily =
+            providerName === 'gemini' || providerName === 'gemini-flash';
+          const utcDate = new Date(now);
           const nextUtcMidnight = Date.UTC(
-            new Date(now).getUTCFullYear(),
-            new Date(now).getUTCMonth(),
-            new Date(now).getUTCDate() + 1,
+            utcDate.getUTCFullYear(),
+            utcDate.getUTCMonth(),
+            utcDate.getUTCDate() + 1,
             0,
-            0,
-            30
+            1,
+            0
           );
-          health.cooldownUntil = Math.min(nextUtcMidnight, now + 6 * 3_600_000);
+          const todayPstReset = Date.UTC(
+            utcDate.getUTCFullYear(),
+            utcDate.getUTCMonth(),
+            utcDate.getUTCDate(),
+            8,
+            5,
+            0
+          );
+          const nextPstReset =
+            now < todayPstReset ? todayPstReset : todayPstReset + 24 * 3_600_000;
+          const retryTarget =
+            retryMatch && retryAfterMs > 60_000
+              ? now + retryAfterMs + 30_000
+              : isGeminiFamily
+                ? nextPstReset
+                : nextUtcMidnight;
+          const resetAt = Math.min(retryTarget, now + 14 * 3_600_000);
+          this.budgetTracker?.tightenDailyLimitOnExhaustion(providerName, model, now, resetAt);
+          health.cooldownUntil = resetAt;
           health.consecutiveFailures = this.circuitOpenThreshold;
         } else {
           health.consecutiveFailures += 1;

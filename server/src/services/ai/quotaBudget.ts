@@ -35,6 +35,7 @@ interface RuntimeCounters {
   hourKey: string;
   attemptsThisHour: number;
   dailyExhausted: boolean;
+  exhaustedUntilMs?: number;
 }
 
 export function getUtcDateKey(nowMs = Date.now()): string {
@@ -43,6 +44,24 @@ export function getUtcDateKey(nowMs = Date.now()): string {
 
 export function getUtcHourKey(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 13);
+}
+
+/**
+ * Weights daily AI pacing toward IST evaluator/waking hours (08:00-23:00 IST = 02:30-17:30 UTC):
+ * - 00:00-02:30 UTC (05:30-08:00 IST): 5% cumulative allowance (preserves 95% for waking hours)
+ * - 02:30-17:30 UTC (08:00-23:00 IST): 5% -> 95% (90% of daily capacity concentrated in active IST hours)
+ * - 17:30-24:00 UTC (23:00-05:30 IST): 95% -> 100% (5% overnight trickle)
+ */
+export function computeIstWeightedDayFraction(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  const minutesElapsed = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
+  if (minutesElapsed <= 150) {
+    return (0.05 * minutesElapsed) / 150;
+  }
+  if (minutesElapsed <= 1050) {
+    return 0.05 + (0.9 * (minutesElapsed - 150)) / 900;
+  }
+  return Math.min(1, 0.95 + (0.05 * (minutesElapsed - 1050)) / 390);
 }
 
 /**
@@ -60,6 +79,7 @@ export function classifyBallPriority(ball: BallEvent): BallImpactPriority {
 
 export class QuotaBudgetTracker {
   private readonly specsByKey = new Map<string, ModelQuotaSpec>();
+  private readonly configuredDailyLimits = new Map<string, number>();
   private readonly counters = new Map<string, RuntimeCounters>();
   private currentUtcDate = getUtcDateKey();
 
@@ -68,7 +88,9 @@ export class QuotaBudgetTracker {
     private readonly quotaRepo?: QuotaRepository | null
   ) {
     for (const spec of specs) {
-      this.specsByKey.set(`${spec.provider}:${spec.model}`, spec);
+      const k = `${spec.provider}:${spec.model}`;
+      this.specsByKey.set(k, { ...spec });
+      this.configuredDailyLimits.set(k, spec.dailyLimit);
     }
   }
 
@@ -81,6 +103,20 @@ export class QuotaBudgetTracker {
     if (today !== this.currentUtcDate) {
       this.currentUtcDate = today;
       this.counters.clear();
+      // Restore configured daily caps at UTC date boundary so temporary runtime tightening never persists across days
+      for (const [k, spec] of this.specsByKey.entries()) {
+        const base = this.configuredDailyLimits.get(k);
+        if (base !== undefined) {
+          spec.dailyLimit = base;
+        }
+      }
+    }
+  }
+
+  private refreshExhaustionExpiry(c: RuntimeCounters, nowMs: number): void {
+    if (c.dailyExhausted && c.exhaustedUntilMs !== undefined && nowMs >= c.exhaustedUntilMs) {
+      c.dailyExhausted = false;
+      c.exhaustedUntilMs = undefined;
     }
   }
 
@@ -96,6 +132,7 @@ export class QuotaBudgetTracker {
     let anyDailyExhausted = false;
     for (const [k, c] of this.counters.entries()) {
       if (!k.startsWith(`${provider}:`)) continue;
+      this.refreshExhaustionExpiry(c, nowMs);
       attempts += c.attempts;
       if (c.hourKey === hourKey) {
         attemptsThisHour += c.attemptsThisHour;
@@ -116,6 +153,7 @@ export class QuotaBudgetTracker {
       spec.sharedProviderHourlyCap = hourCap;
       spec.dailyLimit = dailyCap;
       spec.hourlyCap = hourCap;
+      this.configuredDailyLimits.set(this.key(spec.provider, spec.model), dailyCap);
     }
     if (usedToday > 0) {
       const agg = this.getProviderAggregateUsage(provider, nowMs);
@@ -153,6 +191,7 @@ export class QuotaBudgetTracker {
       c.hourKey = hourKey;
       c.attemptsThisHour = 0;
     }
+    this.refreshExhaustionExpiry(c, nowMs);
     return c;
   }
 
@@ -240,19 +279,35 @@ export class QuotaBudgetTracker {
     };
   }
 
-  tightenDailyLimitOnExhaustion(provider: string, model: string, nowMs = Date.now()): void {
-    const spec = this.specsByKey.get(this.key(provider, model));
+  tightenDailyLimitOnExhaustion(
+    provider: string,
+    model: string,
+    nowMs = Date.now(),
+    exhaustedUntilMs?: number
+  ): void {
+    const k = this.key(provider, model);
+    const spec = this.specsByKey.get(k);
+    const baseCap = this.configuredDailyLimits.get(k) ?? spec?.dailyLimit ?? 0;
     const c = this.getOrCreateCounter(provider, model, nowMs);
     c.dailyExhausted = true;
+    if (exhaustedUntilMs !== undefined && Number.isFinite(exhaustedUntilMs)) {
+      c.exhaustedUntilMs = exhaustedUntilMs;
+    }
     if (spec?.sharedProviderDailyCap !== undefined) {
       // Account-wide daily cap shared across all models of this provider (e.g. OpenRouter :free)
       for (const s of this.specsByKey.values()) {
         if (s.provider !== provider) continue;
         const modelCounter = this.getOrCreateCounter(s.provider, s.model, nowMs);
         modelCounter.dailyExhausted = true;
+        if (exhaustedUntilMs !== undefined && Number.isFinite(exhaustedUntilMs)) {
+          modelCounter.exhaustedUntilMs = exhaustedUntilMs;
+        }
       }
     }
-    if (spec && c.attempts > 0 && c.attempts < spec.dailyLimit) {
+    // Never shrink a model's configured daily cap after only a handful of attempts (e.g. PST midnight carryover
+    // before upstream RPD resets at 08:00 UTC); only self-calibrate once substantial volume ran today.
+    const minSampleToCalibrate = Math.max(25, Math.floor(baseCap * 0.25));
+    if (spec && c.attempts >= minSampleToCalibrate && c.attempts < spec.dailyLimit) {
       spec.dailyLimit = Math.max(c.attempts, Math.floor(c.attempts * 0.9));
       log.warn('Self-calibrated model daily cap after upstream RPD exhaustion', {
         provider,
@@ -312,7 +367,7 @@ export class QuotaBudgetTracker {
       const attemptsForPace = agg ? agg.attempts : c.attempts;
       const d = new Date(nowMs);
       const minutesElapsed = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
-      const fractionOfDay = Math.min(1, minutesElapsed / 1440);
+      const fractionOfDay = computeIstWeightedDayFraction(nowMs);
       const minBuf = spec.minDailyBuffer ?? Math.min(capForPace, 4);
       const cumulativeAllowed = Math.min(
         capForPace,
@@ -477,6 +532,9 @@ export class QuotaBudgetTracker {
       const [provider = '', model = ''] = k.split(':');
       const spec = this.specsByKey.get(k);
       const c = this.counters.get(k);
+      if (c) {
+        this.refreshExhaustionExpiry(c, nowMs);
+      }
       return {
         provider,
         model: k.slice(provider.length + 1),
