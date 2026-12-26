@@ -62,29 +62,29 @@ Deep architecture, SQL schema, WebSocket replay race protocol, OmniRoute router 
 
 ## Actual Measured Results & Benchmarks
 
-Full logs and commands live in [TEST_RESULTS.md](TEST_RESULTS.md). Summary of latest observed measurements on production commit `8d77f53` and preceding gates:
+Full logs and commands live in [TEST_RESULTS.md](TEST_RESULTS.md). Summary of latest observed measurements on production commit `8ddedf8` and preceding gates:
 
 | Verification Check | Target | Status | Measured Result |
 |---|---|---|---|
-| TypeScript & Next.js Static Build | Local (`8d77f53`) | **PASS** | `tsc` server + `web` clean; `/` First Load JS `129 kB` |
-| Unit & Integration Suite (`npm test`) | Local PGlite (`8d77f53`) | **PASS** | **`12/12` files, `50/50` tests passed** in `5.15s` (includes Flash/OpenRouter failover recovery, client atomic panel sync, innings-change bowler reset & 4-over bowler invariants) |
-| Clean Container Build (`docker build --no-cache`) | Local (`8d77f53`) | **PASS** | `20/20` stages built in **`52.4s`**, zero font network calls |
+| TypeScript & Next.js Static Build | Local (`8ddedf8`) | **PASS** | `tsc` server + `web` clean; `/` First Load JS `129 kB` |
+| Unit & Integration Suite (`npm test`) | Local PGlite (`8ddedf8`) | **PASS** | **`12/12` files, `51/51` tests passed** in `5.37s` (includes IST-weighted quota pacing + PST-reset Flash recovery + failover unlocking + client atomic panel sync + 4-over bowler invariants) |
+| Clean Container Build (`docker build --no-cache`) | Local (`8d77f53`) | **PASS** | `20/20` stages built in **`52.4s`**, zero font network calls (`8ddedf8` unchanged Dockerfile/deps) |
 | Production Dependency Audit (`npm audit --omit=dev`) | Local (`8d77f53`) | **PASS** | **`0` vulnerabilities** |
-| Live WebSocket Reconnect Replay (`gate:live`) | `0dki` (`8d77f53`) | **PASS** | Exact continuous sequence replay across reconnect (`30436, 30437 -> 30438..30440`) |
-| 50-Client WS Load Fan-Out (`gate:ws50`) | `0dki` (`8d77f53`) | **PASS** | `50/50` clients, `0` dupes, `0` gaps, **`2–22 ms`** (`p50: 3 ms`) fan-out spread (`441–472 ms` total E2E) |
+| Live WebSocket Reconnect Replay (`gate:live`) | `0dki` (`8ddedf8`) | **PASS** | Exact continuous sequence replay across reconnect (`54186, 54187 -> 54188..54190`) |
+| 50-Client WS Load Fan-Out (`gate:ws50`) | `0dki` (`8ddedf8`) | **PASS** | `50/50` clients, `0` dupes, `0` gaps, **`12–76 ms`** (`p50: 69 ms`) fan-out spread (`465–583 ms` total E2E) |
 | 2-Hour Continuous Live Soak (`docs/soak-report.json`) | `0dki` (`ee03bf1`) | **PASS** | `7,206,594 ms`, **`2,341` balls**, `0` dupes/gaps, `7` reconnect recoveries, `691/691` `/api/health` OK |
 | Desktop (`1440×900`) & Mobile (`390×844`) Live E2E | `0dki` (`8d77f53`) | **PASS** | `0` console errors, `0px` horizontal overflow, zero 1-ball panel lag verified across Hero, Crease, Bowling, Scorecard Headers, Momentum/Worm Charts & Timeline (`2.0` -> `8.4 ov`), fan login, `422` chat moderation, Ask & Over Challenge verified |
 | Dual-Provider AI Benchmark (`docs/ai-gate-report-groq-200.json`) | 200-ball suite | **PASS** | **`199/200` AI (`99.5%`)**, `439 ms` avg AI latency (`groq: 175`, `gemini: 24`) |
 | Baseline 600-Ball Gemma Benchmark (`docs/ai-gate-report.json`) | 30-min / 600 balls | **PASS** | `234/600` AI (`39.0%`) / `366/600` fallback (`61.0%`), `2,198 ms` avg AI latency |
-| **Live Production 200-Ball Window (`8d77f53`)** | `0dki` (`seq 30427..30626`) | **PASS** | **`72/200` AI (`36.0%`)**, **`65/78` Key Moments (`83.3%`)**, **`1,125 ms`** avg winner latency even while `gemma-4-26b-a4b-it` experienced 503 spikes (`flash-lite: 44`, `gemma-26b: 12`, `groq: 16`, `fallback: 128`) |
+| **Live Production 200-Ball Window (`8ddedf8`)** | `0dki` (`seq 54187..54386`) | **PASS** | **`87/200` AI (`43.5%`)**, **`76/79` Key Moments (`96.2%`)**, **`1,451 ms`** avg winner latency while `gemma-4-26b-a4b-it` had 503 spikes (`flash-lite: 35`, `gpt-oss-120b: 16`, `gpt-oss-20b: 14`, `gemma-26b: 12`, `allam-2-7b: 8`, `openrouter: 2`, `fallback: 113`) |
 
 ### Honest AI Free-Tier Quota Strategy
 At 3-second delivery ticks (`~28,800 balls/day`), **no single free LLM key covers 100% of balls continuously over 24 hours**:
-- **Commentary Chain (4 Pools, UTC-Day Paced + OmniRoute Parallel Racing):**
+- **Commentary Chain (4 Pools, IST-Weighted Pacing + OmniRoute Parallel Racing):**
   1. **Pool 1 — Gemini Gemma (`gemma-4-26b-a4b-it`):** All balls (`~14,000/day` budget; slow/dead `gemma-4-31b-it` excluded).
-  2. **Pool 2 — Gemini Flash Overflow (`gemini-3.5-flash-lite` `400/day`, `gemini-3-flash-preview` `16/day`):** Key Moments only (wickets, boundaries, over-ends, openers, death overs).
-  3. **Pool 3 — Groq Llama/Qwen/GPT-OSS Pool (`80/day` GPT-OSS caps, shared free-tier `100` RPD):** Key Moments only, auto-exhausted cleanly via headers until UTC midnight.
-  4. **Pool 4 — OpenRouter `:free` Reserve (`nvidia/nemotron-3.5-lightning:free`, `nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nemotron-3.5-super-vl:free` — shared `40/day` guard inside 50 free reqs/day):** Key Moments surgical backup.
+  2. **Pool 2 — Gemini Flash Overflow (`gemini-3.5-flash-lite` `400/day`, `gemini-3-flash-preview` `16/day`):** Key Moments only (wickets, boundaries, over-ends, openers, death overs), preserving caps across `08:00 UTC` PST resets (`RETRY_AFTER_MS`).
+  3. **Pool 3 — Groq Llama/Qwen/GPT-OSS Pool (`80/day` config per model; `100` RPD upstream limit):** Key Moments only, rolling exhaustion handled cleanly without permanently mutating daily caps.
+  4. **Pool 4 — OpenRouter `:free` Reserve (`nvidia/nemotron-3.5-lightning:free`, `nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nemotron-3.5-super-vl:free` — shared `40/day` guard inside 50 free reqs/day):** Key Moments surgical backup, weighted **90%** toward `08:00–23:00 IST` (`02:30–17:30 UTC`) so `95%` stays intact past `08:00 IST`.
   5. **Deterministic Cricket Fallback Template:** Always persists `commentary_source: 'fallback'` in Postgres/API responses whenever AI pools rate-limit, timeout, fail factual/strike checks, or hit daily caps (rendered cleanly in UI prose without noisy fallback badges).
 - **Hard Reserve Isolation:** `gemini-3.1-flash-lite` (`500 RPD` free tier) is strictly reserved exclusively for **Moderation**, **Ask the Match**, and **Innings Summary (G2)** so fan-facing interactive AI never starves.
 

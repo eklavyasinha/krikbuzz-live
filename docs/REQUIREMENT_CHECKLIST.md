@@ -1,6 +1,6 @@
 # Krikbuzz Live — Live Requirement Checklist
 
-Status values: `[ ]` deferred/omitted · `[x]` implemented & locally tested · `[LIVE]` verified on live deployed URL (`https://krikbuzz-live-0dki.onrender.com`, commit `8d77f53`).  
+Status values: `[ ]` deferred/omitted · `[x]` implemented & locally tested · `[LIVE]` verified on live deployed URL (`https://krikbuzz-live-0dki.onrender.com`, commit `8ddedf8`).  
 Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[PREFERENCE]` design/perf direction.
 
 ---
@@ -10,9 +10,9 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 | ID | Tag | Requirement | Implementation Files | Latest Verification / Evidence | Status |
 |---|---|---|---|---|---|
 | G-01 | [BRIEF] | Fresh public GitHub repo created after 2026-12-21 00:00 IST, multi-day commits, zero secrets | `.git`, `.gitignore`, `.env.example`, `github.com/eklavyasinha/krikbuzz-live` | `gh repo view`: `PUBLIC`, `createdAt: 2026-12-24T12:52:34Z`, secret scan clean | [LIVE] |
-| G-02 | [EXTENSION] | Render live deploy + Docker `--no-cache` build + 2h soak + 50-client WS + reconnect replay + recovery | `Dockerfile`, `render.yaml`, `.dockerignore`, `docs/soak-report.json` | Docker `--no-cache` **`52.4s`**, Live `8d77f53`: `gate:live` PASS (`[30438..30440]`), `gate:ws50` PASS (`2–22 ms` spread), **2h Live Soak PASS** (`2,341` balls, `0` gaps/dupes) | [LIVE] |
-| G-03 | [EXTENSION] | OmniRoute parallel AI router, UTC-day budget (`ai_daily_usage`), OpenRouter `:free` + Flash + Groq + Gemma pools | `server/src/services/ai/*`, `server/db/migrations/004_ai_quota_budget.sql` | Gemini+Groq benchmark **`199/200` (`99.5%`)**; Live `8d77f53` 200-ball window: **`83.3%` Key Moments (`65/78`) / `36.0%` overall (`72/200`)** at `1,125 ms` avg winner latency | [LIVE] |
-| G-04 | [BRIEF] | Requirement checklist, engineering decision log & AI usage log synced with live evidence | `docs/REQUIREMENT_CHECKLIST.md`, `docs/DECISION_LOG.md`, `docs/AI_USAGE_LOG.md` | Synced through `8d77f53` live verification (`50/50` tests) | [x] |
+| G-02 | [EXTENSION] | Render live deploy + Docker `--no-cache` build + 2h soak + 50-client WS + reconnect replay + recovery | `Dockerfile`, `render.yaml`, `.dockerignore`, `docs/soak-report.json` | Docker `--no-cache` **`52.4s`** (`8d77f53`), Live `8ddedf8`: `gate:live` PASS (`[54188..54190]`), `gate:ws50` PASS (`12–76 ms` spread), **2h Live Soak PASS** (`2,341` balls, `0` gaps/dupes) | [LIVE] |
+| G-03 | [EXTENSION] | OmniRoute parallel AI router, IST-weighted budget (`ai_daily_usage`), OpenRouter `:free` + Flash + Groq + Gemma pools | `server/src/services/ai/*`, `server/db/migrations/004_ai_quota_budget.sql` | Gemini+Groq benchmark **`199/200` (`99.5%`)**; Live `8ddedf8` 200-ball window: **`96.2%` Key Moments (`76/79`) / `43.5%` overall (`87/200`)** at `1,451 ms` avg winner latency | [LIVE] |
+| G-04 | [BRIEF] | Requirement checklist, engineering decision log & AI usage log synced with live evidence | `docs/REQUIREMENT_CHECKLIST.md`, `docs/DECISION_LOG.md`, `docs/AI_USAGE_LOG.md` | Synced through `8ddedf8` live verification (`51/51` tests) | [x] |
 
 ## Phase 2 — Database, Auth & Roles (M1 — 10 pts)
 
@@ -79,7 +79,7 @@ Tag key: `[BRIEF]` competition mandatory · `[EXTENSION]` unambiguous spec · `[
 | M7-01 | [BRIEF] | Light Editorial Broadcast UI (`#F6F4EF` + `#101828` Hero), venue/toss/date demo metadata, SVG `MAR`/`BLZ` club crests, subdued `Sign Up`, atomic `seq`-synced Hero/Crease/Bowling/Scorecard/Charts/Timeline, isolated tabs | `web/src/components/Scoreboard.tsx`, `web/src/lib/liveScorecard.ts`, `web/src/hooks/useMatchSocket.ts`, `web/src/app/page.tsx`, `web/src/app/globals.css` | Live `8d77f53` `1440×900` & `390×844` PASS (zero 1-ball panel lag across consecutive ticks, zero tab bleed) | [LIVE] |
 | M7-02 | [BRIEF] | Full Scorecard (`run out` clean format) + Momentum strip (`I1·18`..`I2·7`) + Manhattan + Worm SVGs strictly under `Scorecard & Charts` | `web/src/components/Scorecard.tsx`, `web/src/components/MatchCharts.tsx`, `server/src/services/matchStats.ts` | Live `0b69575` `390×844` & `1440×900` PASS | [LIVE] |
 | M7-03 | [PREFERENCE] | Self-hosted `.woff2` fonts, `prefers-reduced-motion`, flush `54px` mobile mini-scorebar, non-clipping 12 chips, 14-row compact feed & Ask telemetry cards | `web/src/app/fonts/*`, `web/src/components/BallFeed.tsx`, `web/src/components/AskPanel.tsx`, `web/src/app/globals.css` | Live `0b69575` Mobile (`0px` sticky gap, all 6 Scorecard cols visible) + Desktop (`0` dead void) + Docker `50.4s` PASS | [LIVE] |
-| P-01 / S-01 | [EXTENSION] | Query count (`<= 2` per read), `EXPLAIN` index scans, `npm audit`, git secret scan, pristine DB cleanup | `tests/integration/performanceAndSecurity.test.ts` | `50/50` Vitest + `npm audit` `0` vulns + zero-secret git audit + clean Supabase DB | [x] |
+| P-01 / S-01 | [EXTENSION] | Query count (`<= 2` per read), `EXPLAIN` index scans, `npm audit`, git secret scan, pristine DB cleanup | `tests/integration/performanceAndSecurity.test.ts` | `51/51` Vitest + `npm audit` `0` vulns + zero-secret git audit + clean Supabase DB | [x] |
 | CR-01 / D-01 | [BRIEF] | CodeRabbit PR #1 & #3 resolved; docs/screenshots synced with live `2a07c54` metrics | `README.md`, `ARCHITECTURE.md`, `TEST_RESULTS.md`, `docs/*` | PR #1 (19) & PR #3 (9) resolved; live docs & screenshots embedded | [x] |
 
 ## Phase 12 — Good-to-Have & Bonus Features
