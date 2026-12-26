@@ -1,7 +1,7 @@
 'use client';
 
 import React, { memo, useEffect, useRef, useState } from 'react';
-import type { InningsScorecard } from '../lib/types';
+import type { InningsScorecard, MatchStatus } from '../lib/types';
 
 function cumulativeProgression(
   inn: InningsScorecard
@@ -22,10 +22,14 @@ export const MatchCharts = memo(function MatchCharts({
   innings,
   target,
   teamAName,
+  status = 'live',
+  currentInnings = 1,
 }: {
   innings: InningsScorecard[];
   target: number | null;
   teamAName?: string;
+  status?: MatchStatus;
+  currentInnings?: 1 | 2;
 }) {
   const [selectedInnings, setSelectedInnings] = useState<1 | 2>(
     innings.length > 1 ? 2 : 1
@@ -52,6 +56,12 @@ export const MatchCharts = memo(function MatchCharts({
   const manhattanInn =
     (selectedInnings === 2 && inn2 ? inn2 : inn1) ?? innings[innings.length - 1]!;
 
+  const isOverActive = (innNum: 1 | 2, legalBalls: number, overNum: number) =>
+    status === 'live' &&
+    innNum === currentInnings &&
+    legalBalls % 6 !== 0 &&
+    overNum === Math.floor(legalBalls / 6) + 1;
+
   // Last 10 overs across match timeline (prioritizing latest completed/active overs)
   const combinedOvers = [
     ...(inn1
@@ -59,6 +69,7 @@ export const MatchCharts = memo(function MatchCharts({
           ...ov,
           innings: 1 as const,
           battingTeam: inn1.battingTeam,
+          inProgress: isOverActive(1, inn1.score.legalBalls, ov.over),
         }))
       : []),
     ...(inn2
@@ -66,10 +77,15 @@ export const MatchCharts = memo(function MatchCharts({
           ...ov,
           innings: 2 as const,
           battingTeam: inn2.battingTeam,
+          inProgress: isOverActive(2, inn2.score.legalBalls, ov.over),
         }))
       : []),
   ];
   const lastTenOvers = combinedOvers.slice(-10);
+  const hasActiveOver = lastTenOvers.some((o) => o.inProgress);
+  const manhattanActiveOver = manhattanInn.overTotals.find((ov) =>
+    isOverActive(manhattanInn.innings, manhattanInn.score.legalBalls, ov.over)
+  )?.over;
   const maxMomentumRuns = Math.max(12, ...lastTenOvers.map((o) => o.runs));
 
   const maxOverRuns = Math.max(12, ...manhattanInn.overTotals.map((o) => o.runs));
@@ -116,7 +132,8 @@ export const MatchCharts = memo(function MatchCharts({
               Last 10 Overs Momentum
             </span>
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-              {lastTenOvers.length} over{lastTenOvers.length === 1 ? '' : 's'} shown
+              {lastTenOvers.length} over{lastTenOvers.length === 1 ? '' : 's'}
+              {hasActiveOver ? ' · * in progress' : ''}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 11 }}>
@@ -147,7 +164,7 @@ export const MatchCharts = memo(function MatchCharts({
               <div
                 key={`${ov.innings}-${ov.over}`}
                 className="momentum-col"
-                title={`Inn ${ov.innings}, Over ${ov.over}: ${ov.runs} runs, ${ov.wickets} wicket(s)`}
+                title={`Inn ${ov.innings}, Over ${ov.over}${ov.inProgress ? ' (in progress)' : ''}: ${ov.runs} runs, ${ov.wickets} wicket(s)`}
               >
                 <div className="momentum-bar-slot">
                   {ov.wickets > 0 && (
@@ -168,6 +185,7 @@ export const MatchCharts = memo(function MatchCharts({
                     style={{
                       height: `${pct}%`,
                       background: color,
+                      opacity: ov.inProgress ? 0.65 : 1,
                     }}
                   />
                 </div>
@@ -175,7 +193,7 @@ export const MatchCharts = memo(function MatchCharts({
                   {ov.runs}
                 </span>
                 <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                  {inn2 ? `I${ov.innings}·${ov.over}` : `Ov ${ov.over}`}
+                  {inn2 ? `I${ov.innings}·${ov.over}` : `Ov ${ov.over}`}{ov.inProgress ? '*' : ''}
                 </span>
               </div>
             );
@@ -190,7 +208,7 @@ export const MatchCharts = memo(function MatchCharts({
             <div>
               <div className="panel-title">Manhattan · Runs per Over</div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                {manhattanInn.battingTeam} · red dots = wickets
+                {manhattanInn.battingTeam} · red dots = wickets{manhattanActiveOver ? ` · Ov ${manhattanActiveOver}* live` : ''}
               </div>
             </div>
             {inn1 && inn2 && (
@@ -256,8 +274,18 @@ export const MatchCharts = memo(function MatchCharts({
               const fill = teamColorForName(manhattanInn.battingTeam, teamAName);
               return (
                 <g key={ov.over}>
-                  <rect x={x} y={y} width={barW} height={barH} rx={2} fill={fill}>
-                    <title>{`Over ${ov.over}: ${ov.runs} runs, ${ov.wickets} wicket(s)`}</title>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={barW}
+                    height={barH}
+                    rx={2}
+                    fill={fill}
+                    fillOpacity={ov.over === manhattanActiveOver ? 0.6 : 1}
+                    stroke={ov.over === manhattanActiveOver ? fill : undefined}
+                    strokeDasharray={ov.over === manhattanActiveOver ? '2 2' : undefined}
+                  >
+                    <title>{`Over ${ov.over}${ov.over === manhattanActiveOver ? ' (in progress)' : ''}: ${ov.runs} runs, ${ov.wickets} wicket(s)`}</title>
                   </rect>
                   {Array.from({ length: ov.wickets }).map((_, wi) => (
                     <circle

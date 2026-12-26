@@ -1162,8 +1162,8 @@ button {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
-  padding: 16px;
+  gap: 5px;
+  padding: 12px 14px;
   border-radius: 10px;
   background: #FFFBF2;
   border: 1px dashed var(--team-blz);

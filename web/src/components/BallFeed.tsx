@@ -1,6 +1,6 @@
 'use client';
 
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import type { BallEvent } from '../lib/types';
 
 function outcomeBadge(ball: BallEvent): { label: string; className: string } {
@@ -45,10 +45,36 @@ function formatSourceLabel(ball: BallEvent, fallbackApplied: boolean): { label: 
 }
 
 const DEFAULT_VISIBLE_BALLS = 14;
+const PENDING_COMMENTARY_MAX_MS = 6_000;
 
 export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }) {
   const [showAll, setShowAll] = useState(false);
+  const [tickNowMs, setTickNowMs] = useState<number>(() => Date.now());
+  const firstSeenBySeqRef = useRef<Map<number, number>>(new Map());
   const visibleBalls = showAll ? balls : balls.slice(0, DEFAULT_VISIBLE_BALLS);
+
+  const nowSnapshotMs = Date.now();
+  for (const b of visibleBalls.slice(0, 2)) {
+    if (!b.commentary && !firstSeenBySeqRef.current.has(b.seq)) {
+      firstSeenBySeqRef.current.set(b.seq, nowSnapshotMs);
+    }
+  }
+  const hasTopPending = visibleBalls.slice(0, 2).some((b) => {
+    if (b.commentary) return false;
+    const seenAt = firstSeenBySeqRef.current.get(b.seq) ?? tickNowMs;
+    const parsedCreated = Date.parse(b.createdAt);
+    const serverAge = Number.isFinite(parsedCreated) ? Math.max(0, tickNowMs - parsedCreated) : 0;
+    const seenAge = Math.max(0, tickNowMs - seenAt);
+    return Math.min(serverAge, seenAge) < PENDING_COMMENTARY_MAX_MS && seenAge < PENDING_COMMENTARY_MAX_MS;
+  });
+
+  useEffect(() => {
+    if (!hasTopPending) return;
+    const timer = setInterval(() => {
+      setTickNowMs(Date.now());
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [hasTopPending]);
 
   // Compute per-(cycle, innings, over) summaries for full received cycle balls
   const overSummaries = new Map<string, { runs: number; wickets: number; hasBallOne: boolean }>();
@@ -95,8 +121,15 @@ export const BallFeed = memo(function BallFeed({ balls }: { balls: BallEvent[] }
               !prev || prev.over !== ball.over || prev.innings !== ball.innings;
             const overKey = `${ball.cycle}-${ball.innings}-${ball.over}`;
             const ovStats = overSummaries.get(overKey);
-            const ageMs = Date.now() - Date.parse(ball.createdAt);
-            const isFreshPending = !ball.commentary && idx < 2 && (!Number.isFinite(ageMs) || ageMs < 18_000);
+            const seenAt = firstSeenBySeqRef.current.get(ball.seq) ?? tickNowMs;
+            const parsedCreated = Date.parse(ball.createdAt);
+            const serverAge = Number.isFinite(parsedCreated) ? Math.max(0, tickNowMs - parsedCreated) : 0;
+            const seenAge = Math.max(0, tickNowMs - seenAt);
+            const isFreshPending =
+              !ball.commentary &&
+              idx < 2 &&
+              seenAge < PENDING_COMMENTARY_MAX_MS &&
+              serverAge < PENDING_COMMENTARY_MAX_MS;
             const resolvedCommentary = ball.commentary ?? (isFreshPending ? null : buildClientFallbackText(ball));
             const fallbackApplied = !ball.commentary && resolvedCommentary !== null;
             const sourceMeta = resolvedCommentary ? formatSourceLabel(ball, fallbackApplied) : null;

@@ -156,6 +156,32 @@ describe('AI Commentary & Quota Queue', () => {
       )
     ).toBe('Sawant pushes a tidy single and rotates the strike at 74/3.');
 
+    // Reject ellipsis, trailing verb fragments, or overly short truncated fragments
+    expect(
+      validateCommentaryOutput(
+        'Sujay Shenoy bowls a sharp delivery as Bengaluru Blazers move...',
+        midOverSingle
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Sujay Shenoy bowls a sharp delivery as Bengaluru Blazers move.',
+        midOverSingle
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Bengaluru Blazers progress.',
+        midOverSingle
+      )
+    ).toBeNull();
+    expect(
+      validateCommentaryOutput(
+        'Good progress…',
+        midOverSingle
+      )
+    ).toBeNull();
+
     // Last ball of over (x.6): 1 run keeps strike for the next over; dot swaps strike
     const overEndSingle = makeBall({
       over: 6,

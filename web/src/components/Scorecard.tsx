@@ -39,6 +39,8 @@ export const Scorecard = memo(function Scorecard({
           innings={scorecard.innings}
           target={scorecard.target}
           teamAName={scorecard.winProbability?.teamAName}
+          status={scorecard.status}
+          currentInnings={scorecard.currentInnings}
         />
 
         {[...scorecard.innings].reverse().map((inn) => {

@@ -35,7 +35,10 @@ export function buildFallbackCommentary(ball: BallEvent): string {
 
 export function validateCommentaryOutput(raw: string, ball: BallEvent): string | null {
   const singleLine = raw.replace(/\s+/g, ' ').trim();
-  if (!singleLine || singleLine.length > 200) {
+  if (!singleLine || singleLine.length < 20 || singleLine.length > 200) {
+    return null;
+  }
+  if (singleLine.split(/\s+/).length < 4) {
     return null;
   }
 
@@ -104,11 +107,18 @@ export function validateCommentaryOutput(raw: string, ball: BallEvent): string |
     return null;
   }
 
-  // Require complete, idiomatic sentences without trailing prepositions/cutoffs or broken over phrasing
+  // Require complete, idiomatic sentences without ellipsis, trailing prepositions/cutoffs, dangling clauses, or broken over phrasing
+  if (/(?:\.\.\.|…)/.test(singleLine)) {
+    return null;
+  }
   if (!/[.!?]["')\]]*$/.test(singleLine)) {
     return null;
   }
-  if (/(?:^|\s)(?:of|at|to|for|with|by|in|on|from|the|a|an|and|or|but|as)\s*[.!?]["')\]]*$/i.test(singleLine)) {
+  if (
+    /(?:^|\s)(?:of|at|to|for|with|by|in|on|from|the|a|an|and|or|but|as|that|which|who|where|while|after|before|until|since|because|into|onto|toward|towards|around|across|through|under|between|against|is|are|was|were|be|being|will|would|could|should|move|moves|moving|progress|progresses|progressing|reach|reaches|reaching|leave|leaves|leaving|take|takes|taking|send|sends|sending|bring|brings|bringing|push|pushes|pushing|keep|keeps|keeping|put|puts|putting|add|adds|adding|make|makes|making|go|goes|going)\s*[.!?]["')\]]*$/i.test(
+      singleLine
+    )
+  ) {
     return null;
   }
   if (/\bthe\s+\d+\.\d+\s+over\b/i.test(singleLine)) {
@@ -287,7 +297,7 @@ export class CommentaryService {
           model,
           systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
           prompt: buildCommentaryPrompt(ball),
-          maxOutputTokens: 80,
+          maxOutputTokens: 120,
           temperature: 0.4,
           timeoutMs: entry.timeoutMs,
           signal,

@@ -7,7 +7,10 @@ import {
 import { AskMatchService, STANDARD_REFUSAL } from '../../server/src/services/ai/ask.js';
 import { ChatModerationService } from '../../server/src/services/ai/moderation.js';
 import { MockAiProvider } from '../../server/src/services/ai/provider.js';
-import { computeMatchScorecardFacts } from '../../server/src/services/matchStats.js';
+import {
+  computeMatchScorecardFacts,
+  formatDismissalText,
+} from '../../server/src/services/matchStats.js';
 import { buildScoreSnapshot, type BallEvent, type MatchSummary } from '../../server/src/types/match.js';
 import {
   createInitialInningsState,
@@ -439,6 +442,39 @@ describe('Predictions, Moderation & Ask Grounding Unit Tests', () => {
       baseBalls
     );
     expect(allOutInn1Break.winProbability.teamA).toBeLessThan(25);
+
+    // 7. Credible first-innings win probability calibration across key cricket game states
+    const steadyStart56For2 = computeMatchScorecardFacts(
+      { ...makeSampleMatch(), status: 'live', currentInnings: 1, score: buildScoreSnapshot(56, 2, 47) },
+      baseBalls
+    );
+    expect(steadyStart56For2.winProbability.teamA).toBeGreaterThanOrEqual(35);
+    expect(steadyStart56For2.winProbability.teamB).toBeLessThanOrEqual(65);
+
+    const dominantStart65For0 = computeMatchScorecardFacts(
+      { ...makeSampleMatch(), status: 'live', currentInnings: 1, score: buildScoreSnapshot(65, 0, 36) },
+      baseBalls
+    );
+    expect(dominantStart65For0.winProbability.teamA).toBeGreaterThan(65);
+
+    const battingCollapse38For5 = computeMatchScorecardFacts(
+      { ...makeSampleMatch(), status: 'live', currentInnings: 1, score: buildScoreSnapshot(38, 5, 42) },
+      baseBalls
+    );
+    expect(battingCollapse38For5.winProbability.teamB).toBeGreaterThan(75);
+
+    // 8. Caught dismissals must name an actual fielder (or c & b only when catcher === bowler)
+    const caughtBall = {
+      ...baseBalls[0]!,
+      seq: 10,
+      wicket: { isWicket: true, type: 'caught', playerOut: 'Nikhil Sawant' },
+    };
+    const caughtStr = formatDismissalText(caughtBall, ['Prashant Prabhu', 'Sujay Shenoy']);
+    expect(caughtStr).not.toMatch(/^caught b /i);
+    expect(['c Prashant Prabhu b Sujay Shenoy', 'c & b Sujay Shenoy']).toContain(caughtStr);
+
+    const cbStr = formatDismissalText(caughtBall, ['Sujay Shenoy']);
+    expect(cbStr).toBe('c & b Sujay Shenoy');
   });
 
   it('synchronizes client secondary panels atomically per ball and clears previous innings bowler on innings switch', () => {

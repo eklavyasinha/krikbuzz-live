@@ -64,15 +64,15 @@ export const Leaderboard = memo(function Leaderboard({
         <div className="panel-body">
           <div className="leaderboard-empty">
             <span className="leaderboard-empty-badge mono">+10 EXACT · +3 ADJACENT</span>
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
               {currentInnings === 1 && currentOver <= 1 && legalBalls < 6
                 ? 'Standings open after Over 1'
                 : 'No fan picks settled yet'}
             </div>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Be the first on the board — pick <strong style={{ color: 'var(--text-primary)' }}>0–5</strong>,{' '}
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Pick <strong style={{ color: 'var(--text-primary)' }}>0–5</strong>,{' '}
               <strong style={{ color: 'var(--text-primary)' }}>6–10</strong>, or{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>11+</strong> runs for the upcoming over in Over Challenge above.
+              <strong style={{ color: 'var(--text-primary)' }}>11+</strong> runs for the upcoming over above.
             </p>
           </div>
         </div>

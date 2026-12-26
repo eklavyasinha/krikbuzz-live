@@ -70,6 +70,7 @@ export function AskPanel({
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [guestPromptedQuestion, setGuestPromptedQuestion] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
 
   useEffect(() => {
@@ -179,32 +180,37 @@ export function AskPanel({
 
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)' }}>
-          Instant answers verified against official ball-by-ball scoring data. Speculative or
+          Instant answers grounded strictly in live demo ball-by-ball scoring data. Speculative or
           out-of-scope prompts are refused honestly.
         </p>
 
         {!user ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {SAMPLE_QUESTIONS.map((sq) => (
-                <span
+                <button
                   key={sq}
+                  type="button"
+                  className="btn btn-ghost btn-sm"
                   style={{
                     fontSize: 12,
-                    padding: '5px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-hairline)',
-                    background: 'var(--surface-raised)',
                     color: 'var(--text-secondary)',
+                    background:
+                      guestPromptedQuestion === sq ? '#FFF5F2' : 'var(--surface-raised)',
+                    borderColor:
+                      guestPromptedQuestion === sq ? 'var(--accent-coral)' : 'var(--border-hairline)',
                   }}
+                  onClick={() => setGuestPromptedQuestion(sq)}
                 >
                   {sq}
-                </span>
+                </button>
               ))}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                Sign in to ask live match statistics questions.
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', paddingTop: 2 }}>
+              <span role="status" style={{ fontSize: 13, color: guestPromptedQuestion ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                {guestPromptedQuestion
+                  ? `Sign in as a fan to ask: “${guestPromptedQuestion}”`
+                  : 'Sign in to ask live match statistics questions.'}
               </span>
               <Link href="/login" className="btn btn-primary btn-sm">
                 Sign In to Ask

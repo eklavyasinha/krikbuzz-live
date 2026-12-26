@@ -211,7 +211,7 @@ export async function startServer(
 
   const sweepOrphanCommentary = async () => {
     try {
-      const fixed = await ballRepo.reconcileStaleNullCommentary('demo', buildFallbackCommentary, 18_000, 100);
+      const fixed = await ballRepo.reconcileStaleNullCommentary('demo', buildFallbackCommentary, 9_000, 100);
       for (const b of fixed) {
         wsHub.broadcast('demo', {
           type: 'commentary',
@@ -237,7 +237,7 @@ export async function startServer(
     retentionService.startPeriodic();
     staleSweepTimer = setInterval(() => {
       void sweepOrphanCommentary();
-    }, 25_000);
+    }, 10_000);
     staleSweepTimer.unref();
   }
 

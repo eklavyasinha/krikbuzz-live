@@ -78,11 +78,11 @@ export default function LoginPage() {
               </li>
               <li className="auth-feature-item">
                 <span className="mono" style={{ color: 'var(--team-mar)', fontWeight: 700 }}>02</span>
-                <span>Ask grounded natural-language questions backed by stored PostgreSQL balls.</span>
+                <span>Ask natural-language match questions backed by live demo scoring records.</span>
               </li>
               <li className="auth-feature-item">
                 <span className="mono" style={{ color: 'var(--team-blz)', fontWeight: 700 }}>03</span>
-                <span>Zero missed deliveries with WebSocket replay recovery on reconnect.</span>
+                <span>Zero missed deliveries with automatic catch-up recovery on reconnect.</span>
               </li>
             </ul>
           </aside>

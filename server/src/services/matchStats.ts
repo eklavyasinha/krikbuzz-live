@@ -1,5 +1,6 @@
 import {
   createInitialInningsState,
+  getSquadsForInnings,
   reconstructInningsState,
 } from '../simulator/engine.js';
 import {
@@ -105,6 +106,26 @@ export interface MatchScorecardFacts {
   innings: InningsScorecard[];
 }
 
+export function formatDismissalText(
+  ball: BallEvent,
+  bowlingSquadPlayers: string[]
+): string {
+  const wicketType = ball.wicket.type ?? 'out';
+  if (wicketType === 'run_out') return 'run out';
+  if (wicketType === 'caught') {
+    if (bowlingSquadPlayers.length > 0) {
+      const idx = (ball.seq * 7 + ball.over * 3 + ball.ballInOver) % bowlingSquadPlayers.length;
+      const fielder = bowlingSquadPlayers[idx]!;
+      if (fielder === ball.bowler) {
+        return `c & b ${ball.bowler}`;
+      }
+      return `c ${fielder} b ${ball.bowler}`;
+    }
+    return `caught b ${ball.bowler}`;
+  }
+  return `${wicketType} b ${ball.bowler}`;
+}
+
 export function buildInningsScorecard(
   inningsNum: 1 | 2,
   balls: BallEvent[],
@@ -116,6 +137,9 @@ export function buildInningsScorecard(
   const battingTeam = first.battingTeam;
   const bowlingTeam =
     teams.find((t) => t.name !== battingTeam)?.name ?? 'Opposition';
+  const bowlingSquadNames = getSquadsForInnings(first.cycle, inningsNum).bowlingSquad.players.map(
+    (p) => p.name
+  );
 
   const batterMap = new Map<string, BatterStats>();
   const batterOrder: string[] = [];
@@ -200,10 +224,7 @@ export function buildInningsScorecard(
       const outName = ball.wicket.playerOut ?? ball.batter;
       const outBatter = ensureBatter(outName);
       outBatter.isOut = true;
-      outBatter.dismissal =
-        ball.wicket.type === 'run_out'
-          ? 'run out'
-          : `${ball.wicket.type ?? 'out'} b ${ball.bowler}`;
+      outBatter.dismissal = formatDismissalText(ball, bowlingSquadNames);
       if (ball.wicket.type !== 'run_out') {
         bowler.wickets += 1;
       }
@@ -301,14 +322,25 @@ export function computeWinProbability(
     return assignFromBatting(inn1BattingTeam, 100);
   }
 
-  // Innings 1 (or innings break): project final total against T20 par benchmark (165 runs / 8.25 RPO)
+  // Innings 1 (or innings break): project final total against T20 par (165 runs / 8.25 RPO)
+  // calibrating wicket health against expected wickets lost at the current stage of the innings.
   if (match.currentInnings === 1 || match.target === null) {
     const legalBalls = match.score.legalBalls;
     const wicketsInHand = Math.max(0, 10 - match.score.wickets);
     const inningsEnded = match.status === 'innings_break' || wicketsInHand === 0 || legalBalls >= 120;
     const remainingOvers = inningsEnded ? 0 : Math.max(0, (120 - legalBalls) / 6);
-    const blendedRpo = legalBalls > 0 ? match.score.runRate * 0.6 + 8.25 * 0.4 : 8.25;
-    const wicketFactor = 0.55 + 0.045 * wicketsInHand;
+    const sampleWeight = 0.15 + 0.45 * (legalBalls / 120);
+    const blendedRpo =
+      legalBalls > 0
+        ? match.score.runRate * sampleWeight + 8.35 * (1 - sampleWeight)
+        : 8.35;
+    const expectedWicketsInHand = 10 - 6.0 * (legalBalls / 120);
+    const resourceRatio = wicketsInHand / Math.max(1, expectedWicketsInHand);
+    const survivalExponent = wicketsInHand < expectedWicketsInHand ? 0.85 : 0.45;
+    const wicketFactor =
+      wicketsInHand === 0
+        ? 0
+        : Math.max(0.25, Math.min(1.06, Math.pow(resourceRatio, survivalExponent)));
     const projectedTotal =
       legalBalls === 0
         ? 165

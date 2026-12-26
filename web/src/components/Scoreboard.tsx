@@ -114,10 +114,17 @@ export const Scoreboard = memo(function Scoreboard({
   const currentInningsBall = balls.find(
     (b) => b.cycle === match.cycle && b.innings === match.currentInnings
   );
+  const isAtOverBreak =
+    match.status === 'live' &&
+    match.score.legalBalls > 0 &&
+    match.score.legalBalls % 6 === 0 &&
+    Boolean(currentInningsBall);
   const activeBowlerName =
     match.status === 'innings_break'
       ? null
-      : (activeScorecard?.currentBowler ?? currentInningsBall?.bowler ?? null);
+      : isAtOverBreak
+        ? currentInningsBall!.bowler
+        : (activeScorecard?.currentBowler ?? currentInningsBall?.bowler ?? null);
   const activeBowlerStat = activeBowlerName
     ? (activeInnings?.bowlers.find((b) => b.name === activeBowlerName) ?? null)
     : null;
@@ -125,6 +132,16 @@ export const Scoreboard = memo(function Scoreboard({
     .filter((b) => b.cycle === match.cycle)
     .slice(0, 12)
     .reverse();
+
+  const parsedUpdated = Date.parse(match.updatedAt);
+  const displayDateLabel = new Date(
+    Number.isFinite(parsedUpdated) ? parsedUpdated : Date.now()
+  ).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
 
   const statusText =
     match.status === 'innings_break'
@@ -175,7 +192,7 @@ export const Scoreboard = memo(function Scoreboard({
               <span style={{ color: '#D0D5DD' }}>Arabian Sea Oval (Demo)</span>
               <span className="hide-mobile-inline">·</span>
               <span className="hide-mobile-inline" style={{ color: '#98A2B3' }}>
-                {match.cycle % 2 === 1 ? match.teams[0].shortName : match.teams[1].shortName} won toss, elected to bat · 25 Dec 2026
+                {match.cycle % 2 === 1 ? match.teams[0].shortName : match.teams[1].shortName} won toss, elected to bat · {displayDateLabel}
               </span>
             </div>
 
@@ -450,7 +467,7 @@ export const Scoreboard = memo(function Scoreboard({
 
         <div className="crease-card">
           <div className="crease-card-head">
-            <span>Bowling Attack</span>
+            <span>{isAtOverBreak ? 'Last Over · Bowler' : 'Bowling Attack'}</span>
             <span>W-R (O) · Econ</span>
           </div>
           {activeBowlerName ? (

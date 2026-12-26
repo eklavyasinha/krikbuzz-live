@@ -62,6 +62,24 @@ function getSquadByTeamName(teamName: string): SquadPlayer[] {
   return [];
 }
 
+function formatClientDismissal(ball: BallEvent, bowlingTeamName: string): string {
+  const wicketType = ball.wicket.type ?? 'out';
+  if (wicketType === 'run_out') return 'run out';
+  if (wicketType === 'caught') {
+    const bowlingSquadPlayers = getSquadByTeamName(bowlingTeamName).map((p) => p.name);
+    if (bowlingSquadPlayers.length > 0) {
+      const idx = (ball.seq * 7 + ball.over * 3 + ball.ballInOver) % bowlingSquadPlayers.length;
+      const fielder = bowlingSquadPlayers[idx]!;
+      if (fielder === ball.bowler) {
+        return `c & b ${ball.bowler}`;
+      }
+      return `c ${fielder} b ${ball.bowler}`;
+    }
+    return `caught b ${ball.bowler}`;
+  }
+  return `${wicketType} b ${ball.bowler}`;
+}
+
 function formatOvers(legalBalls: number): string {
   const overs = Math.floor(legalBalls / 6);
   const rem = legalBalls % 6;
@@ -108,8 +126,18 @@ export function computeClientWinProbability(
     const wicketsInHand = Math.max(0, 10 - match.score.wickets);
     const inningsEnded = match.status === 'innings_break' || wicketsInHand === 0 || legalBalls >= 120;
     const remainingOvers = inningsEnded ? 0 : Math.max(0, (120 - legalBalls) / 6);
-    const blendedRpo = legalBalls > 0 ? match.score.runRate * 0.6 + 8.25 * 0.4 : 8.25;
-    const wicketFactor = 0.55 + 0.045 * wicketsInHand;
+    const sampleWeight = 0.15 + 0.45 * (legalBalls / 120);
+    const blendedRpo =
+      legalBalls > 0
+        ? match.score.runRate * sampleWeight + 8.35 * (1 - sampleWeight)
+        : 8.35;
+    const expectedWicketsInHand = 10 - 6.0 * (legalBalls / 120);
+    const resourceRatio = wicketsInHand / Math.max(1, expectedWicketsInHand);
+    const survivalExponent = wicketsInHand < expectedWicketsInHand ? 0.85 : 0.45;
+    const wicketFactor =
+      wicketsInHand === 0
+        ? 0
+        : Math.max(0.25, Math.min(1.06, Math.pow(resourceRatio, survivalExponent)));
     const projectedTotal =
       legalBalls === 0 ? 165 : match.score.runs + remainingOvers * blendedRpo * wicketFactor;
     const z = (projectedTotal - 165) / 22;
@@ -294,10 +322,7 @@ export function applyBallToScorecard(
     const outName = ball.wicket.playerOut ?? ball.batter;
     const outBatter = ensureBatter(outName);
     outBatter.isOut = true;
-    outBatter.dismissal =
-      ball.wicket.type === 'run_out'
-        ? 'run out'
-        : `${ball.wicket.type ?? 'out'} b ${ball.bowler}`;
+    outBatter.dismissal = formatClientDismissal(ball, card.bowlingTeam);
     if (ball.wicket.type !== 'run_out') {
       bowler.wickets += 1;
     }

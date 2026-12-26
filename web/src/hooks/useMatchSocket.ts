@@ -278,10 +278,11 @@ export function useMatchSocket(
           if (lastSeqRef.current > 0 && ball.seq > lastSeqRef.current + 1) {
             setConnectionState('catching_up');
             await fillGapViaRest(lastSeqRef.current);
-            setConnectionState('live');
           }
+          setConnectionState('live');
           applyBall(ball);
         } else if (type === 'commentary') {
+          setConnectionState('live');
           const seq = Number(payload.seq);
           const text = typeof payload.commentary === 'string' ? payload.commentary : null;
           const source = payload.commentarySource as 'ai' | 'fallback' | undefined;
@@ -421,56 +422,75 @@ export function useMatchSocket(
       setLoading(true);
       setError(null);
       try {
-        const [scData, lbData, chatData] = await Promise.all([
-          api.getScorecard(matchId),
+        const scData = await api.getScorecard(matchId);
+        if (cancelled) return;
+
+        // Commit initial scorecard immediately and start WebSocket handshake in parallel with
+        // secondary history fetches so WS is connected by the time the scoreboard appears.
+        lastSeqRef.current = Math.max(lastSeqRef.current, scData.match.lastSeq);
+        setMatchSnapshot({ match: scData.match, scorecard: scData.scorecard });
+        setOpenWindow(scData.openWindow);
+        setInningsSummaries(scData.inningsSummaries ?? []);
+        connectWebSocket(scData.match.lastSeq);
+
+        const initialSince = Math.max(0, scData.match.lastSeq - 60);
+        const [lbData, chatData, ballsRes] = await Promise.all([
           api.getLeaderboard(matchId),
           api.getChatHistory(matchId, 50),
+          api.getBalls(matchId, initialSince),
         ]);
         if (cancelled) return;
 
-        const initialSince = Math.max(0, scData.match.lastSeq - 60);
-        const ballsRes = await api.getBalls(matchId, initialSince);
-        if (cancelled) return;
-
+        let latestMatch = scData.match;
+        let latestScorecard = scData.scorecard;
         const orderedAsc = [...ballsRes.balls].sort((a, b) => a.seq - b.seq);
         const currentCycleAsc = orderedAsc.filter((b) => b.cycle === scData.match.cycle);
-        let initMatch = scData.match;
-        let initScorecard = scData.scorecard;
-        for (const nb of currentCycleAsc) {
-          if (nb.seq > initMatch.lastSeq) {
-            initMatch = deriveMatchAfterBall(initMatch, nb);
-            initScorecard = applyBallToScorecard(initScorecard, nb, initMatch);
+        setMatchSnapshot((prev) => {
+          const baseMatch = prev.match && prev.match.lastSeq >= scData.match.lastSeq ? prev.match : scData.match;
+          let nextMatch = baseMatch;
+          let nextScorecard =
+            prev.match && prev.match.lastSeq >= scData.match.lastSeq && prev.scorecard
+              ? prev.scorecard
+              : scData.scorecard;
+          for (const nb of currentCycleAsc) {
+            if (nb.seq > nextMatch.lastSeq) {
+              nextMatch = deriveMatchAfterBall(nextMatch, nb);
+              nextScorecard = applyBallToScorecard(nextScorecard, nb, nextMatch);
+            }
           }
-        }
+          latestMatch = nextMatch;
+          latestScorecard = nextScorecard;
+          return { match: nextMatch, scorecard: nextScorecard };
+        });
 
-        const orderedDesc = [...orderedAsc].reverse();
-        const currentCycleBalls = orderedDesc.filter((b) => b.cycle === initMatch.cycle);
-        const resolvedBalls =
-          currentCycleBalls.length > 0 ? currentCycleBalls : orderedDesc.slice(0, 60);
+        let finalBalls: BallEvent[] = [];
+        setBalls((prev) => {
+          const mergedMap = new Map<number, BallEvent>();
+          for (const b of ballsRes.balls) mergedMap.set(b.seq, b);
+          for (const b of prev) mergedMap.set(b.seq, b);
+          const orderedDesc = [...mergedMap.values()].sort((a, b) => b.seq - a.seq);
+          const activeCycle = orderedDesc.filter((b) => b.cycle === latestMatch.cycle);
+          finalBalls = activeCycle.length > 0 ? activeCycle : orderedDesc.slice(0, 60);
+          return finalBalls;
+        });
 
-        setMatchSnapshot({ match: initMatch, scorecard: initScorecard });
-        setOpenWindow(scData.openWindow);
-        setInningsSummaries(scData.inningsSummaries ?? []);
         setLeaderboard(lbData.leaderboard);
         setChatMessages(chatData.messages);
-        setBalls(resolvedBalls);
 
         setIsOfflineSnapshot(false);
         setOfflineSavedAt(null);
         saveOfflineSnapshot(matchId, {
           savedAt: new Date().toISOString(),
-          match: initMatch,
-          scorecard: initScorecard,
+          match: latestMatch,
+          scorecard: latestScorecard,
           openWindow: scData.openWindow,
           inningsSummaries: scData.inningsSummaries ?? [],
-          balls: resolvedBalls.slice(0, 30),
+          balls: finalBalls.slice(0, 30),
         });
 
-        const maxLoaded = orderedDesc[0]?.seq ?? initMatch.lastSeq;
+        const maxLoaded = finalBalls[0]?.seq ?? latestMatch.lastSeq;
         lastSeqRef.current = Math.max(lastSeqRef.current, maxLoaded);
         setLoading(false);
-
-        connectWebSocket(lastSeqRef.current);
       } catch (err) {
         if (cancelled) return;
         const cached = readOfflineSnapshot(matchId);

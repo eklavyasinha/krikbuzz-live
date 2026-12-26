@@ -117,7 +117,8 @@ export function ChatPanel({
       <div
         ref={listRef}
         style={{
-          height: 280,
+          maxHeight: 280,
+          minHeight: messages.length === 0 ? 0 : 120,
           overflowY: 'auto',
           display: 'flex',
           flexDirection: 'column',
@@ -125,8 +126,8 @@ export function ChatPanel({
         }}
       >
         {messages.length === 0 ? (
-          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: 'auto', textAlign: 'center', padding: 20 }}>
-            No fan messages yet — drop the first match reaction below.
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', padding: '14px 16px' }}>
+            No fan messages yet — drop the first reaction below.
           </div>
         ) : (
           messages.map((m) => {

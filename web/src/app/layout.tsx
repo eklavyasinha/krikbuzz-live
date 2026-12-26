@@ -40,7 +40,7 @@ export const metadata: Metadata = {
   ),
   title: 'Krikbuzz Live — Real-Time T20 Cricket Match Centre',
   description:
-    'Live T20 ball-by-ball cricket match centre with sub-second WebSocket updates, reconnect replay, over predictions, moderated fan chat, and grounded match Q&A.',
+    'Live T20 ball-by-ball cricket match centre with real-time updates, seamless catch-up recovery, over predictions, moderated fan chat, and grounded match Q&A.',
   manifest: '/manifest.webmanifest',
   icons: {
     icon: '/favicon.svg',
