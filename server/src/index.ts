@@ -164,6 +164,7 @@ export async function startServer(
       budgetTracker: quotaBudget,
       concurrency: env.AI_COMMENTARY_CONCURRENCY,
       circuitOpenThreshold: env.NODE_ENV === 'test' ? 3 : 8,
+      unpacedTransientStepsMs: env.NODE_ENV === 'test' ? undefined : [0],
       getLatestSeq: () => simulatorRef?.getLatestSeq() ?? 0,
     }
   );

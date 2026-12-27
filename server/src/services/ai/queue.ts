@@ -19,6 +19,7 @@ export interface QuotaQueueOptions {
   maxQueueLength?: number;
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
+  unpacedTransientStepsMs?: number[];
   budgetTracker?: QuotaBudgetTracker;
   circuitOpenThreshold?: number;
   circuitBackoffsMs?: number[];
@@ -135,6 +136,7 @@ export class QuotaAwareAiQueue {
       circuitOpenThreshold: options.circuitOpenThreshold,
       circuitBackoffsMs: options.circuitBackoffsMs,
       transientStepsMs: options.transientCooldownsMs,
+      unpacedTransientStepsMs: options.unpacedTransientStepsMs,
     });
 
     this.concurrency = Math.max(1, options.concurrency);

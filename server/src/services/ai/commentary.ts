@@ -207,6 +207,7 @@ export interface CommentaryServiceOptions {
   concurrency: number;
   retryBackoffMs?: number;
   transientCooldownsMs?: number[];
+  unpacedTransientStepsMs?: number[];
   circuitOpenThreshold?: number;
   circuitBackoffsMs?: number[];
   providers?: CommentaryProviderEntry[];
@@ -262,6 +263,7 @@ export class CommentaryService {
       concurrency: options.concurrency,
       retryBackoffMs: options.retryBackoffMs,
       transientCooldownsMs: options.transientCooldownsMs,
+      unpacedTransientStepsMs: options.unpacedTransientStepsMs,
       circuitOpenThreshold: options.circuitOpenThreshold,
       circuitBackoffsMs: options.circuitBackoffsMs,
       budgetTracker: options.budgetTracker,

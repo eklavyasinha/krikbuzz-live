@@ -55,6 +55,7 @@ export class OmniRouter {
   private readonly orderedCandidates: OmniRouteModelCandidate[];
   private readonly circuitBackoffsMs: number[];
   private readonly hasCustomBackoffs: boolean;
+  private readonly unpacedTransientStepsMs?: number[];
   private readonly transientStepsMs: number[];
   private readonly circuitOpenThreshold: number;
   private roundRobinCursor = 0;
@@ -66,6 +67,7 @@ export class OmniRouter {
       circuitOpenThreshold?: number;
       circuitBackoffsMs?: number[];
       transientStepsMs?: number[];
+      unpacedTransientStepsMs?: number[];
     }
   ) {
     this.orderedCandidates = [...candidates];
@@ -73,6 +75,7 @@ export class OmniRouter {
     this.hasCustomBackoffs = Boolean(opts?.circuitBackoffsMs);
     this.circuitBackoffsMs = opts?.circuitBackoffsMs ?? DEFAULT_CIRCUIT_BACKOFFS_MS;
     this.transientStepsMs = opts?.transientStepsMs ?? DEFAULT_TRANSIENT_STEPS_MS;
+    this.unpacedTransientStepsMs = opts?.unpacedTransientStepsMs;
 
     for (const c of candidates) {
       this.modelsByKey.set(this.key(c.providerName, c.model), {
@@ -436,8 +439,12 @@ export class OmniRouter {
             cooldownMs: backoffMs,
           });
         } else {
-          const stepIdx = Math.min(this.transientStepsMs.length - 1, health.consecutiveFailures - 1);
-          const stepMs = this.transientStepsMs[stepIdx] ?? 0;
+          const isUnpaced =
+            Boolean(this.unpacedTransientStepsMs) &&
+            Boolean(this.budgetTracker?.isUnpacedModel(providerName, model));
+          const stepsTable = isUnpaced ? this.unpacedTransientStepsMs! : this.transientStepsMs;
+          const stepIdx = Math.min(stepsTable.length - 1, health.consecutiveFailures - 1);
+          const stepMs = stepsTable[stepIdx] ?? 0;
           if (stepMs > 0) {
             health.cooldownUntil = now + stepMs;
           }
