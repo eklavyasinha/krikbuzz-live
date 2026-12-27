@@ -67,7 +67,7 @@ Full logs and commands live in [TEST_RESULTS.md](TEST_RESULTS.md). Summary of la
 | Verification Check | Target | Status | Measured Result |
 |---|---|---|---|
 | TypeScript & Next.js Static Build | Local (`0e9470a`) | **PASS** | `tsc` server + `web` clean; `/` `23.1 kB` (First Load JS `129 kB`) |
-| Unit & Integration Suite (`npm test`) | Local PGlite (`0e9470a`) | **PASS** | **`12/12` files, `51/51` tests passed** in `5.28s` (adds first-innings win-probability sanity tests, commentary complete-sentence truncation validation, fielded caught dismissals & atomic sync) |
+| Unit & Integration Suite (`npm test`) | Local PGlite (`aef05b5`) | **PASS** | **`12/12` files, `52/52` tests passed** in `5.47s` (adds PST reset `108/108` unlock, Groq rolling `20m` cooldown, `20:00–22:00 IST` + walkthrough reserves, and unpaced Gemma duty-cycle coverage) |
 | Clean Container Build (`docker build --no-cache`) | Local (`0e9470a`) | **PASS** | `20/20` stages built in **`52.8s`**, zero font network calls |
 | Production Dependency Audit (`npm audit --omit=dev`) | Local (`0e9470a`) | **PASS** | **`0` vulnerabilities** |
 | Live WebSocket Reconnect Replay (`gate:live`) | `0dki` (`0e9470a`) | **PASS** | Exact continuous sequence replay across reconnect (`58439, 58440 -> 58441..58443`) |
@@ -77,17 +77,19 @@ Full logs and commands live in [TEST_RESULTS.md](TEST_RESULTS.md). Summary of la
 | Dual-Provider AI Benchmark (`docs/ai-gate-report-groq-200.json`) | 200-ball suite | **PASS** | **`199/200` AI (`99.5%`)**, `439 ms` avg AI latency (`groq: 175`, `gemini: 24`) |
 | Baseline 600-Ball Gemma Benchmark (`docs/ai-gate-report.json`) | 30-min / 600 balls | **PASS** | `234/600` AI (`39.0%`) / `366/600` fallback (`61.0%`), `2,198 ms` avg AI latency |
 | **Live 200-Ball Window — IST Evening (`8ddedf8`)** | `0dki` (`seq 54187..54386`) | **PASS** | **`87/200` AI (`43.5%`)**, **`76/79` Key Moments (`96.2%`)**, **`1,451 ms`** avg winner latency while `gemma-4-26b-a4b-it` had 503 spikes (`flash-lite: 35`, `gpt-oss-120b: 16`, `gpt-oss-20b: 14`, `gemma-26b: 12`, `allam-2-7b: 8`, `openrouter: 2`, `fallback: 113`) |
-| **Live 200-Ball Window — Late Night Depleted (`0e9470a`)** | `0dki` (`seq 58433..58632`, `23:42–23:52 IST`) | **PASS** | `14/200` AI (`7.0%`), `9/81` Key Moments (`11.1%`), `992 ms` avg AI latency, **`0` truncations** — honest late-night measurement after Dec 26 daytime caps (`flash-lite 383/400`, Groq exhausted/`77/80`, `openrouter 39/40`) and overnight IST ceiling (`95–100%`) held until `00:00 UTC` / `08:00 UTC` resets (`gemma-26b: 8`, `gpt-oss-120b: 4`, `gpt-oss-20b: 2`) |
+| **Live 200-Ball Window — 27 Dec Pre-Fix (`14:36 IST`)** | `0dki` (`4447e72`) | **FAIL (Quota Lock)** | `6/200` AI (`3.0%`), `4/82` Key Moments (`4.9%`) — pre-`08:00 UTC` PST lock kept `gemini-3.5-flash-lite` shrunk to `108/108`, locked Groq for `8.2–12.9h`, and `10s–90s` Gemma cooldowns benched `96.7%` of attempts |
+| **Live 17-Min Window — 27 Dec Post-Fix (`aef05b5`, `15:42 IST`)** | `0dki` (`seq 76810..77166`, `uptime 1033s`) | **PASS (Restored)** | **`60/200` AI (`30.0%`)**, **`28/81` Key Moments (`34.6%`)** steady state (`91/311 = 29.3%` overall / `45/134 = 33.6%` Key Moments across 16m; `1,381 ms` avg latency), while saving **`361/400` Flash-Lite**, **`6/16` Flash-Preview**, **`19/40` OpenRouter (`36/50` real)** & **Groq (`63/42/40/40`)** for `20:00–22:00 IST` + walkthrough |
 
 ### Honest AI Free-Tier Quota Strategy
 At 3-second delivery ticks (`~28,800 balls/day`), **no single free LLM key covers 100% of balls continuously over 24 hours**:
-- **Commentary Chain (4 Pools, IST-Weighted Pacing + OmniRoute Parallel Racing):**
-  1. **Pool 1 — Gemini Gemma (`gemma-4-26b-a4b-it`):** All balls (`~14,000/day` budget; slow/dead `gemma-4-31b-it` excluded).
-  2. **Pool 2 — Gemini Flash Overflow (`gemini-3.5-flash-lite` `400/day`, `gemini-3-flash-preview` `16/day`):** Key Moments only (wickets, boundaries, over-ends, openers, death overs), preserving caps across `08:00 UTC` PST resets (`RETRY_AFTER_MS`).
-  3. **Pool 3 — Groq Llama/Qwen/GPT-OSS Pool (`80/day` config per model; `100` RPD upstream limit):** Key Moments only, rolling exhaustion handled cleanly without permanently mutating daily caps.
-  4. **Pool 4 — OpenRouter `:free` Reserve (`nvidia/nemotron-3.5-lightning:free`, `nemotron-3-nano-omni-30b-a3b-reasoning:free`, `nemotron-3.5-super-vl:free` — shared `40/day` guard inside 50 free reqs/day):** Key Moments surgical backup, weighted **90%** toward `08:00–23:00 IST` (`02:30–17:30 UTC`) so `95%` stays intact past `08:00 IST`.
-  5. **Deterministic Cricket Fallback Template:** Always persists `commentary_source: 'fallback'` in Postgres/API responses whenever AI pools rate-limit, timeout, fail factual/strike checks, or hit daily caps (rendered cleanly in UI prose without noisy fallback badges).
+- **Commentary Chain (4 Pools, Submission-Window Paced + Solo-Free-First Cascade):**
+  1. **Pool 1 — Gemini Gemma (`gemma-4-26b-a4b-it`):** Unpaced bulk (`~14,000/day` budget; `31b` excluded). Runs first on all deliveries (`[0]` transient degraded step, `8`-failure threshold, `[3s, 6s]` max cooldown) so free `~29–33%` `200 OK` wins during Google `503` load never spend scarce quota.
+  2. **Pool 2 — Gemini Flash Overflow (`gemini-3.5-flash-lite` `400/day` on `pst_ist_weighted`, `gemini-3-flash-preview` `16/day`):** Key Moments only (wickets, boundaries, 50-run milestones, over-ends, openers, death overs). Tracks Google's `08:00 UTC` (`1:30 PM IST`) Pacific reset cleanly (`pst-YYYY-MM-DD`), holds `72%` of `Flash-Lite` (`~288`) & `100%` of remaining `Flash-Preview` (`6/6`) until `20:00–22:00 IST` + walkthrough.
+  3. **Pool 3 — Groq Pool (`80/day` config per model; `100` rolling 24h upstream):** Key Moments only (`hourlyCap: 5`), recovering in ~`20 min` on rolling `429`s without `14h` UTC-midnight lockouts or cap shrinking.
+  4. **Pool 4 — OpenRouter `:free` Reserve (`40/day` shared guard inside `50` free RPD):** Key Moments only, keeping `45%` untouched until `20:00 IST` (`15%` reserved for `22:00+` walkthrough) with zero parallel-loser waste.
+  5. **Deterministic Cricket Fallback Template:** Always persists `commentary_source: 'fallback'` in Postgres/API responses whenever AI pools rate-limit, hit upstream `503`s, timeout, fail factual validation, or conserve reserve budget (rendered cleanly without noisy fallback badges).
 - **Hard Reserve Isolation:** `gemini-3.1-flash-lite` (`500 RPD` free tier) is strictly reserved exclusively for **Moderation**, **Ask the Match**, and **Innings Summary (G2)** so fan-facing interactive AI never starves.
+- **Realistic Submission-Window Expectation (`20:00–22:00 IST`, ~`900` Key Moments):** At `gemma-4-26b-a4b-it`'s observed `~29–33%` upstream success rate under Google `503` spikes, budgeted scarce pools (`~200` Flash-Lite + `~30` Groq + `~12` OpenRouter + `4` Flash-Preview) plus free Gemma combine for **`~50–55%` Key-Moment AI coverage** during 8–10 PM IST (higher if Google `503` demand eases) while keeping walkthrough reserves past 10 PM IST.
 
 ---
 
