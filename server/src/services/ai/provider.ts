@@ -248,10 +248,15 @@ export class GroqAiProvider implements AiProvider {
         if (res.status === 429) {
           const rpdRem = res.headers.get('x-ratelimit-remaining-requests');
           const resetReq = res.headers.get('x-ratelimit-reset-requests');
+          const retrySec = Number(res.headers.get('retry-after'));
+          const retryTag =
+            Number.isFinite(retrySec) && retrySec > 0
+              ? ` RETRY_AFTER_MS=${Math.ceil(retrySec * 1000)}`
+              : '';
           const isDaily =
             rpdRem === '0' || /requests per day|\bRPD\b|tokens per day|\bTPD\b/i.test(detail);
           throw new Error(
-            `429 ${isDaily ? 'RPD_EXHAUSTED ' : ''}Groq quota/rate limit on ${req.model}${resetReq ? ` (reset=${resetReq})` : ''}: ${detail}`
+            `429 ${isDaily ? 'RPD_EXHAUSTED ' : ''}${retryTag} Groq quota/rate limit on ${req.model}${resetReq ? ` (reset=${resetReq})` : ''}: ${detail}`
           );
         }
         if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 500) {
@@ -501,6 +506,7 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
         model,
         dailyLimit: 14_000,
         pacingMode: 'unpaced',
+        resetWindow: 'utc',
         allowedPriorities: 'all',
       });
     }
@@ -513,8 +519,11 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
         provider: 'groq',
         model,
         dailyLimit: groqDailyCap,
-        pacingMode: 'utc_day_cumulative',
-        hourlyCap: Math.max(3, Math.ceil(groqDailyCap / 12)),
+        pacingMode: 'ist_weighted',
+        resetWindow: 'rolling',
+        keepShrinkProtected: true,
+        disableFailoverBurst: true,
+        hourlyCap: 5,
         minDailyBuffer: Math.min(4, groqDailyCap),
         allowedPriorities: 'high_only',
       });
@@ -522,9 +531,9 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
   }
 
   if (env.OPENROUTER_API_KEY) {
-    // OpenRouter free accounts share 50 RPD across all :free models -> enforce account-wide shared cap (default 40/day)
+    // OpenRouter free accounts share 50 RPD across all :free models -> spread remaining across 20:00-22:00 IST + walkthrough
     const orDailyCap = env.AI_OPENROUTER_DAILY_LIMIT ?? 40;
-    const orHourCap = Math.max(2, Math.ceil(orDailyCap / 16));
+    const orHourCap = 6;
     for (const model of env.openRouterModelList ?? []) {
       specs.push({
         provider: 'openrouter',
@@ -532,7 +541,12 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
         dailyLimit: orDailyCap,
         sharedProviderDailyCap: orDailyCap,
         sharedProviderHourlyCap: orHourCap,
-        pacingMode: 'utc_day_cumulative',
+        pacingMode: 'ist_weighted',
+        resetWindow: 'utc',
+        keepShrinkProtected: true,
+        disableFailoverBurst: true,
+        preSubmitReserveFraction: 0.45,
+        postSubmitReserveFraction: 0.15,
         hourlyCap: orHourCap,
         minDailyBuffer: Math.min(4, orDailyCap),
         allowedPriorities: 'high_only',
@@ -546,7 +560,7 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
     for (const model of env.flashCommentaryModelList ?? []) {
       // Hard safeguard: never allow commentary to consume dedicated Moderation/Ask reserve or duplicate alias
       if (reservedAskMod.has(model) || model === 'gemini-flash-lite-latest') continue;
-      // Reserve Flash pool strictly for High-Impact Key Moments so routine deliveries never steal its RPM/RPD
+      // Reserve Flash pool strictly for High-Impact Key Moments on Google's Pacific-day (08:00 UTC) clock
       const isPreview = model.includes('preview');
       const flashDailyCap = isPreview
         ? env.AI_FLASH_PREVIEW_DAILY ?? 16
@@ -555,9 +569,14 @@ export function buildDefaultQuotaSpecs(env: CommentaryChainEnv): ModelQuotaSpec[
         provider: 'gemini-flash',
         model,
         dailyLimit: flashDailyCap,
-        pacingMode: 'utc_day_cumulative',
-        hourlyCap: Math.max(4, Math.ceil(flashDailyCap / 16)),
-        minDailyBuffer: Math.min(10, flashDailyCap),
+        pacingMode: isPreview ? 'ist_weighted' : 'pst_ist_weighted',
+        resetWindow: 'pst',
+        keepShrinkProtected: true,
+        disableFailoverBurst: isPreview,
+        preSubmitReserveFraction: isPreview ? 0.375 : undefined,
+        postSubmitReserveFraction: isPreview ? 0.125 : undefined,
+        hourlyCap: isPreview ? 2 : Math.max(25, Math.ceil(flashDailyCap / 4)),
+        minDailyBuffer: isPreview ? 1 : Math.min(10, flashDailyCap),
         allowedPriorities: 'high_only',
         allowRoutineSurplus: false,
       });

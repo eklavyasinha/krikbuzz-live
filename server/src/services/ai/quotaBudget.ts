@@ -11,7 +11,12 @@ export interface ModelQuotaSpec {
   provider: string;
   model: string;
   dailyLimit: number;
-  pacingMode: 'unpaced' | 'utc_day_cumulative';
+  pacingMode: 'unpaced' | 'utc_day_cumulative' | 'ist_weighted' | 'pst_ist_weighted';
+  resetWindow?: 'utc' | 'pst' | 'rolling';
+  keepShrinkProtected?: boolean;
+  disableFailoverBurst?: boolean;
+  preSubmitReserveFraction?: number;
+  postSubmitReserveFraction?: number;
   hourlyCap?: number;
   minDailyBuffer?: number;
   allowedPriorities: 'all' | 'high_only';
@@ -42,6 +47,10 @@ export function getUtcDateKey(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
+export function getPstDateKey(nowMs = Date.now()): string {
+  return `pst-${new Date(nowMs - 8 * 3_600_000).toISOString().slice(0, 10)}`;
+}
+
 export function getUtcHourKey(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 13);
 }
@@ -65,12 +74,42 @@ export function computeIstWeightedDayFraction(nowMs = Date.now()): number {
 }
 
 /**
+ * Pacing curve aligned to Google's Pacific-midnight reset (08:00 UTC = 13:30 IST -> next 08:00 UTC):
+ * - 08:00-14:30 UTC (13:30-20:00 IST, 6.5h): 0% -> 28% (~18/hr on 400 cap)
+ * - 14:30-16:30 UTC (20:00-22:00 IST, 2.0h submission peak): 28% -> 78% (~100/hr on 400 cap)
+ * - 16:30-19:00 UTC (22:00-00:30 IST, 2.5h walkthrough reserve): 78% -> 94%
+ * - 19:00-08:00 UTC (00:30-13:30 IST overnight/morning trickle): 94% -> 100%
+ */
+export function computePstIstEveningFraction(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  const utcMinutes = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
+  const pstMinutes = utcMinutes >= 480 ? utcMinutes - 480 : utcMinutes + 960;
+  if (pstMinutes <= 390) {
+    return (0.28 * pstMinutes) / 390;
+  }
+  if (pstMinutes <= 510) {
+    return 0.28 + (0.5 * (pstMinutes - 390)) / 120;
+  }
+  if (pstMinutes <= 660) {
+    return 0.78 + (0.16 * (pstMinutes - 510)) / 150;
+  }
+  return Math.min(1, 0.94 + (0.06 * (pstMinutes - 660)) / 780);
+}
+
+/**
  * Classifies deliveries that warrant prioritized scarce AI failover budget:
- * wickets, boundaries (4/6), over-end deliveries, innings openers, and 2nd-innings death overs.
+ * wickets, boundaries (4/6), team 50-run milestones, over-end deliveries, innings openers, and 2nd-innings death overs.
  */
 export function classifyBallPriority(ball: BallEvent): BallImpactPriority {
   if (ball.wicket.isWicket) return 'high';
   if (ball.runsOffBat === 4 || ball.runsOffBat === 6) return 'high';
+  if (
+    ball.totalRuns > 0 &&
+    Math.floor((ball.scoreAfter.runs - ball.totalRuns) / 50) <
+      Math.floor(ball.scoreAfter.runs / 50)
+  ) {
+    return 'high';
+  }
   if (ball.legalBall && ball.ballInOver === 6) return 'high';
   if (ball.legalBall && ball.over === 1 && ball.ballInOver === 1) return 'high';
   if (ball.innings === 2 && ball.over >= 19) return 'high';
@@ -81,6 +120,7 @@ export class QuotaBudgetTracker {
   private readonly specsByKey = new Map<string, ModelQuotaSpec>();
   private readonly configuredDailyLimits = new Map<string, number>();
   private readonly counters = new Map<string, RuntimeCounters>();
+  private readonly periodKeysBySpec = new Map<string, string>();
   private currentUtcDate = getUtcDateKey();
 
   constructor(
@@ -91,6 +131,7 @@ export class QuotaBudgetTracker {
       const k = `${spec.provider}:${spec.model}`;
       this.specsByKey.set(k, { ...spec });
       this.configuredDailyLimits.set(k, spec.dailyLimit);
+      this.periodKeysBySpec.set(k, this.getPeriodKeyForSpec(spec));
     }
   }
 
@@ -98,25 +139,56 @@ export class QuotaBudgetTracker {
     return `${provider}:${model}`;
   }
 
+  private getPeriodKeyForSpec(spec?: ModelQuotaSpec, nowMs = Date.now()): string {
+    return spec?.resetWindow === 'pst' ? getPstDateKey(nowMs) : getUtcDateKey(nowMs);
+  }
+
+  private isPacedSpec(spec: ModelQuotaSpec): boolean {
+    return spec.pacingMode !== 'unpaced';
+  }
+
+  getResetWindow(provider: string, model: string): 'utc' | 'pst' | 'rolling' {
+    return this.specsByKey.get(this.key(provider, model))?.resetWindow ?? 'utc';
+  }
+
   private rollDateIfNeeded(nowMs = Date.now()): void {
-    const today = getUtcDateKey(nowMs);
-    if (today !== this.currentUtcDate) {
-      this.currentUtcDate = today;
-      this.counters.clear();
-      // Restore configured daily caps at UTC date boundary so temporary runtime tightening never persists across days
-      for (const [k, spec] of this.specsByKey.entries()) {
+    const todayUtc = getUtcDateKey(nowMs);
+    if (todayUtc !== this.currentUtcDate) {
+      this.currentUtcDate = todayUtc;
+    }
+
+    for (const [k, spec] of this.specsByKey.entries()) {
+      const expectedPeriod = this.getPeriodKeyForSpec(spec, nowMs);
+      if (this.periodKeysBySpec.get(k) !== expectedPeriod) {
+        this.periodKeysBySpec.set(k, expectedPeriod);
+        this.counters.delete(k);
         const base = this.configuredDailyLimits.get(k);
         if (base !== undefined) {
           spec.dailyLimit = base;
         }
       }
     }
+
+    for (const [k, c] of this.counters.entries()) {
+      if (this.specsByKey.has(k)) continue;
+      if (c.hourKey.slice(0, 10) !== todayUtc) {
+        this.counters.delete(k);
+      }
+    }
   }
 
-  private refreshExhaustionExpiry(c: RuntimeCounters, nowMs: number): void {
+  private refreshExhaustionExpiry(c: RuntimeCounters, nowMs: number, modelKey?: string): void {
     if (c.dailyExhausted && c.exhaustedUntilMs !== undefined && nowMs >= c.exhaustedUntilMs) {
       c.dailyExhausted = false;
       c.exhaustedUntilMs = undefined;
+      if (modelKey) {
+        const spec = this.specsByKey.get(modelKey);
+        const base = this.configuredDailyLimits.get(modelKey);
+        if (spec && base !== undefined) {
+          // Restore configured daily cap cleanly once upstream reset/rolling window clears
+          spec.dailyLimit = base;
+        }
+      }
     }
   }
 
@@ -132,7 +204,7 @@ export class QuotaBudgetTracker {
     let anyDailyExhausted = false;
     for (const [k, c] of this.counters.entries()) {
       if (!k.startsWith(`${provider}:`)) continue;
-      this.refreshExhaustionExpiry(c, nowMs);
+      this.refreshExhaustionExpiry(c, nowMs, k);
       attempts += c.attempts;
       if (c.hourKey === hourKey) {
         attemptsThisHour += c.attemptsThisHour;
@@ -191,20 +263,31 @@ export class QuotaBudgetTracker {
       c.hourKey = hourKey;
       c.attemptsThisHour = 0;
     }
-    this.refreshExhaustionExpiry(c, nowMs);
+    this.refreshExhaustionExpiry(c, nowMs, k);
     return c;
   }
 
   async hydrateFromDb(nowMs = Date.now()): Promise<void> {
     if (!this.quotaRepo) return;
-    const today = getUtcDateKey(nowMs);
-    this.currentUtcDate = today;
+    const todayUtc = getUtcDateKey(nowMs);
+    const todayPst = getPstDateKey(nowMs);
+    this.currentUtcDate = todayUtc;
     try {
-      const rows = await this.quotaRepo.getUsageForDate(today);
+      const [utcRows, pstRows] = await Promise.all([
+        this.quotaRepo.getUsageForDate(todayUtc),
+        this.quotaRepo.getUsageForDate(todayPst),
+      ]);
       const hourKey = getUtcHourKey(nowMs);
-      for (const r of rows) {
+      const utcByModelKey = new Map<string, number>();
+
+      for (const r of utcRows) {
         if (r.purpose !== 'commentary') continue;
-        this.counters.set(this.key(r.provider, r.model), {
+        const k = this.key(r.provider, r.model);
+        utcByModelKey.set(k, r.attempts);
+        const spec = this.specsByKey.get(k);
+        if (spec?.resetWindow === 'pst') continue;
+        this.periodKeysBySpec.set(k, todayUtc);
+        this.counters.set(k, {
           attempts: r.attempts,
           successes: r.successes,
           rateLimits: r.rateLimits,
@@ -214,9 +297,48 @@ export class QuotaBudgetTracker {
           dailyExhausted: false,
         });
       }
+
+      for (const r of pstRows) {
+        if (r.purpose !== 'commentary') continue;
+        const k = this.key(r.provider, r.model);
+        const spec = this.specsByKey.get(k);
+        if (spec?.resetWindow !== 'pst') continue;
+        this.periodKeysBySpec.set(k, todayPst);
+        this.counters.set(k, {
+          attempts: r.attempts,
+          successes: r.successes,
+          rateLimits: r.rateLimits,
+          transientErrors: r.transientErrors,
+          hourKey,
+          attemptsThisHour: 0,
+          dailyExhausted: false,
+        });
+      }
+
+      // Transition safeguard: if gemini-3-flash-preview has no pst-2026-12-27 row yet on 2026-12-27,
+      // preserve its conservative remaining estimate (6 out of 16) while letting 3.5-flash-lite reset cleanly.
+      const previewKey = 'gemini-flash:gemini-3-flash-preview';
+      if (todayUtc === '2026-12-27' && todayPst === 'pst-2026-12-27' && !this.counters.has(previewKey)) {
+        const prevUtcAttempts = utcByModelKey.get(previewKey) ?? 0;
+        const spec = this.specsByKey.get(previewKey);
+        if (spec && prevUtcAttempts > 0) {
+          this.periodKeysBySpec.set(previewKey, todayPst);
+          this.counters.set(previewKey, {
+            attempts: Math.min(Math.max(0, spec.dailyLimit - 6), prevUtcAttempts),
+            successes: 0,
+            rateLimits: 0,
+            transientErrors: 0,
+            hourKey,
+            attemptsThisHour: 0,
+            dailyExhausted: false,
+          });
+        }
+      }
+
       log.info('Hydrated AI daily quota usage from database', {
-        usageDate: today,
-        trackedModels: rows.length,
+        usageDate: todayUtc,
+        pstUsageDate: todayPst,
+        trackedModels: utcRows.length + pstRows.length,
       });
     } catch (err) {
       log.warn('Failed to hydrate AI daily quota usage; starting with fresh in-memory counters', {
@@ -263,7 +385,7 @@ export class QuotaBudgetTracker {
 
     let isTightForRoutine = false;
     if (priority === 'normal') {
-      if (spec.pacingMode === 'utc_day_cumulative') {
+      if (this.isPacedSpec(spec)) {
         const hourlyCap = spec.hourlyCap ?? Math.max(3, Math.ceil(effectiveCap / 10));
         if (c.attemptsThisHour >= Math.max(1, Math.floor(hourlyCap * 0.5)) || remainingDailyFraction < 0.25) {
           isTightForRoutine = true;
@@ -304,6 +426,9 @@ export class QuotaBudgetTracker {
         }
       }
     }
+    if (spec?.keepShrinkProtected) {
+      return;
+    }
     // Never shrink a model's configured daily cap after only a handful of attempts (e.g. PST midnight carryover
     // before upstream RPD resets at 08:00 UTC); only self-calibrate once substantial volume ran today.
     const minSampleToCalibrate = Math.max(25, Math.floor(baseCap * 0.25));
@@ -332,7 +457,7 @@ export class QuotaBudgetTracker {
 
   isUnpacedModel(provider: string, model: string): boolean {
     const spec = this.specsByKey.get(this.key(provider, model));
-    return spec ? spec.pacingMode !== 'utc_day_cumulative' : true;
+    return spec ? !this.isPacedSpec(spec) : true;
   }
 
   canAttempt(
@@ -348,7 +473,7 @@ export class QuotaBudgetTracker {
     const c = this.getOrCreateCounter(provider, model, nowMs);
     if (c.dailyExhausted) return false;
     if (spec.allowedPriorities === 'high_only' && priority !== 'high') return false;
-    if (priority === 'normal' && spec.pacingMode === 'utc_day_cumulative' && !spec.allowRoutineSurplus) {
+    if (priority === 'normal' && this.isPacedSpec(spec) && !spec.allowRoutineSurplus) {
       return false;
     }
     if (c.attempts >= spec.dailyLimit) return false;
@@ -362,12 +487,29 @@ export class QuotaBudgetTracker {
       return false;
     }
 
-    if (spec.pacingMode === 'utc_day_cumulative') {
+    if (this.isPacedSpec(spec)) {
       const capForPace = spec.sharedProviderDailyCap ?? spec.dailyLimit;
       const attemptsForPace = agg ? agg.attempts : c.attempts;
       const d = new Date(nowMs);
       const minutesElapsed = d.getUTCHours() * 60 + d.getUTCMinutes() + 1;
-      const fractionOfDay = computeIstWeightedDayFraction(nowMs);
+
+      // Protect configured reserve slices ahead of 20:00 IST (14:30 UTC) submission peak
+      // and 22:00 IST (16:30 UTC) post-submission walkthrough period.
+      if (minutesElapsed < 870 && spec.preSubmitReserveFraction !== undefined) {
+        const maxBeforeSubmit = Math.max(0, Math.floor(capForPace * (1 - spec.preSubmitReserveFraction)));
+        if (attemptsForPace >= maxBeforeSubmit) return false;
+      } else if (minutesElapsed < 990 && spec.postSubmitReserveFraction !== undefined) {
+        const maxBeforeWalkthrough = Math.max(
+          0,
+          Math.floor(capForPace * (1 - spec.postSubmitReserveFraction))
+        );
+        if (attemptsForPace >= maxBeforeWalkthrough) return false;
+      }
+
+      const fractionOfDay =
+        spec.pacingMode === 'pst_ist_weighted'
+          ? computePstIstEveningFraction(nowMs)
+          : computeIstWeightedDayFraction(nowMs);
       const minBuf = spec.minDailyBuffer ?? Math.min(capForPace, 4);
       const cumulativeAllowed = Math.min(
         capForPace,
@@ -391,7 +533,7 @@ export class QuotaBudgetTracker {
           const sharedSliceCap = Math.max(1, Math.ceil((baseSharedHourlyCap * slice10Min) / 6));
           if (agg.attemptsThisHour >= sharedSliceCap) return false;
         }
-      } else if (role === 'failover') {
+      } else if (role === 'failover' && !spec.disableFailoverBurst) {
         // Primary unavailable/failed: unlock accrued UTC headroom (attempts < cumulativeAllowed)
         // with a burst ceiling scaled to remaining daily capacity over remaining hours.
         const remainingHoursCeil = Math.max(1, Math.ceil((1440 - minutesElapsed) / 60));
@@ -438,12 +580,19 @@ export class QuotaBudgetTracker {
     purpose = 'commentary',
     nowMs = Date.now()
   ): void {
+    const spec = this.specsByKey.get(this.key(provider, model));
     if (purpose === 'commentary') {
       const c = this.getOrCreateCounter(provider, model, nowMs);
       c.attempts += 1;
       c.attemptsThisHour += 1;
     }
-    this.persistAsync({ usageDate: getUtcDateKey(nowMs), provider, model, purpose, attempts: 1 });
+    this.persistAsync({
+      usageDate: this.getPeriodKeyForSpec(spec, nowMs),
+      provider,
+      model,
+      purpose,
+      attempts: 1,
+    });
   }
 
   recordSuccess(
@@ -452,11 +601,18 @@ export class QuotaBudgetTracker {
     purpose = 'commentary',
     nowMs = Date.now()
   ): void {
+    const spec = this.specsByKey.get(this.key(provider, model));
     if (purpose === 'commentary') {
       const c = this.getOrCreateCounter(provider, model, nowMs);
       c.successes += 1;
     }
-    this.persistAsync({ usageDate: getUtcDateKey(nowMs), provider, model, purpose, successes: 1 });
+    this.persistAsync({
+      usageDate: this.getPeriodKeyForSpec(spec, nowMs),
+      provider,
+      model,
+      purpose,
+      successes: 1,
+    });
   }
 
   recordRateLimit(
@@ -466,6 +622,7 @@ export class QuotaBudgetTracker {
     purpose = 'commentary',
     nowMs = Date.now()
   ): void {
+    const spec = this.specsByKey.get(this.key(provider, model));
     if (purpose === 'commentary') {
       const c = this.getOrCreateCounter(provider, model, nowMs);
       c.rateLimits += 1;
@@ -473,7 +630,13 @@ export class QuotaBudgetTracker {
         c.dailyExhausted = true;
       }
     }
-    this.persistAsync({ usageDate: getUtcDateKey(nowMs), provider, model, purpose, rateLimits: 1 });
+    this.persistAsync({
+      usageDate: this.getPeriodKeyForSpec(spec, nowMs),
+      provider,
+      model,
+      purpose,
+      rateLimits: 1,
+    });
   }
 
   recordTransientError(
@@ -482,12 +645,13 @@ export class QuotaBudgetTracker {
     purpose = 'commentary',
     nowMs = Date.now()
   ): void {
+    const spec = this.specsByKey.get(this.key(provider, model));
     if (purpose === 'commentary') {
       const c = this.getOrCreateCounter(provider, model, nowMs);
       c.transientErrors += 1;
     }
     this.persistAsync({
-      usageDate: getUtcDateKey(nowMs),
+      usageDate: this.getPeriodKeyForSpec(spec, nowMs),
       provider,
       model,
       purpose,
@@ -533,7 +697,7 @@ export class QuotaBudgetTracker {
       const spec = this.specsByKey.get(k);
       const c = this.counters.get(k);
       if (c) {
-        this.refreshExhaustionExpiry(c, nowMs);
+        this.refreshExhaustionExpiry(c, nowMs, k);
       }
       return {
         provider,

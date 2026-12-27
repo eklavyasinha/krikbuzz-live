@@ -365,7 +365,19 @@ export class QuotaAwareAiQueue {
 
     // Filter out candidates whose RPM bucket wait is bloated (>3s) if we already have an immediate racer
     const immediateReady = initialCandidates.filter((c) => this.peekSlotWaitMs(c.providerName) <= 3_000);
-    const chosenRacers = immediateReady.length > 0 ? immediateReady : initialCandidates.slice(0, 1);
+    const poolChoices = immediateReady.length > 0 ? immediateReady : initialCandidates.slice(0, 1);
+
+    // When quota budgeting is active, preserve scarce Flash/Groq/OpenRouter pools:
+    // 1) Try free unpaced Gemma solo first before spending any scarce capped quota;
+    // 2) Run one scarce model at a time on Key Moments (sequentially hopping only if it fails) so
+    //    parallel losers never waste daily RPD headroom on aborted sibling requests.
+    const chosenRacers = (() => {
+      if (!this.budgetTracker || poolChoices.length <= 1) return poolChoices;
+      const unpacedFirst = poolChoices.find((c) =>
+        this.budgetTracker!.isUnpacedModel(c.providerName, c.model)
+      );
+      return [unpacedFirst ?? poolChoices[0]!];
+    })();
 
     if (chosenRacers.length === 0) {
       this.stats.fallbackUsed += 1;
@@ -386,23 +398,42 @@ export class QuotaAwareAiQueue {
       return;
     }
 
-    // Key moments get one backup hop on remaining untried healthy pool/model; routine drops fast to fallback unless transient single-call retry
-    const backup = this.router.selectRaceCandidates(priority, Date.now(), {
-      excludeKeys: triedKeys,
-      forceCount: 1,
-    });
+    // Key moments get sequential backup hops on untried scarce pools (one at a time when budgeted);
+    // routine balls drop fast to fallback unless a single transient retry fits.
+    const maxExtraHops = this.budgetTracker && priority === 'high' ? 2 : 1;
+    let lastHadTransient = firstRace.hadTransient;
+    for (let hop = 0; hop < maxExtraHops; hop++) {
+      const backup = this.router.selectRaceCandidates(priority, Date.now(), {
+        excludeKeys: triedKeys,
+        forceCount: 1,
+      });
+      if (backup.length === 0) break;
+      if (priority !== 'high' && !lastHadTransient) break;
 
-    if (backup.length > 0 && (priority === 'high' || firstRace.hadTransient)) {
-      if (firstRace.hadTransient && this.retryBackoffMs > 0 && this.peekSlotWaitMs(backup[0]!.providerName) === 0) {
+      const cand = backup[0]!;
+      triedKeys.add(`${cand.providerName}:${cand.model}`);
+
+      if (
+        lastHadTransient &&
+        this.retryBackoffMs > 0 &&
+        this.peekSlotWaitMs(cand.providerName) === 0 &&
+        !(this.budgetTracker && this.budgetTracker.isUnpacedModel(cand.providerName, cand.model) === false && hop === 0)
+      ) {
         const jitter = Math.floor(Math.random() * Math.min(400, this.retryBackoffMs * 0.4));
         await this.sleepCancellable(Math.min(700, this.retryBackoffMs) + jitter);
       }
-      if (!this.stopped && !task.isStale?.()) {
-        const secondTry = await this.raceCandidates(task, backup, wallStarted);
-        if (secondTry.won) {
-          return;
-        }
+      if (this.stopped || task.isStale?.()) {
+        this.stats.droppedStale += 1;
+        this.stats.fallbackUsed += 1;
+        await task.onFallback('stale_after_race');
+        return;
       }
+
+      const nextTry = await this.raceCandidates(task, backup, wallStarted);
+      if (nextTry.won) {
+        return;
+      }
+      lastHadTransient = nextTry.hadTransient;
     }
 
     this.stats.fallbackUsed += 1;

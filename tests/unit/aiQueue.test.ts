@@ -874,4 +874,156 @@ describe('AI Commentary & Quota Queue', () => {
     router.recordSuccess('gemini-flash', 'gemini-3.5-flash-lite', 300);
     expect(router.getSnapshot(afterPstReset).models[0]?.state).toBe('healthy');
   });
+
+  it('recovers PST flash-lite cleanly across 08:00 UTC after 108 pre-reset carryover attempts, preserves Groq rolling 20m recovery, protects 20:00-22:00 IST + walkthrough reserves, and avoids burning scarce pools alongside healthy Gemma', async () => {
+    const specs = buildDefaultQuotaSpecs(
+      loadEnv({
+        AI_COMMENTARY_PROVIDER: 'gemini',
+        GEMINI_API_KEY: 'gm_test',
+        GROQ_API_KEY: 'gsk_test',
+        OPENROUTER_API_KEY: 'or_test',
+      })
+    );
+    const tracker = new QuotaBudgetTracker(specs);
+    const router = new QuotaAwareAiQueue({
+      providerPools: [
+        { providerName: 'gemini', models: ['gemma-4-26b-a4b-it'], maxRpm: 600 },
+        { providerName: 'gemini-flash', models: ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'], maxRpm: 600 },
+        { providerName: 'groq', models: ['qwen/qwen3.8-27b'], maxRpm: 600 },
+        { providerName: 'openrouter', models: ['nvidia/nemotron-3.5-lightning:free'], maxRpm: 600 },
+      ],
+      concurrency: 1,
+      budgetTracker: tracker,
+    }).router;
+
+    // 1. Reproduce 108 Flash-Lite attempts before 08:00 UTC (11:30 IST = 06:00 UTC) + carryover 429 RPD_EXHAUSTED
+    const beforeResetUtc = Date.UTC(2026, 11, 27, 6, 0, 0);
+    for (let i = 0; i < 108; i++) {
+      tracker.recordAttemptStart('gemini-flash', 'gemini-3.5-flash-lite', 'commentary', beforeResetUtc);
+    }
+    router.recordFailure(
+      'gemini-flash',
+      'gemini-3.5-flash-lite',
+      new Error('429 RPD_EXHAUSTED RETRY_AFTER_MS=7500000 PerDay'),
+      beforeResetUtc
+    );
+
+    // After 08:00 UTC PST rollover (14:55 IST = 09:25 UTC): Flash-Lite MUST reset to 0 attempts on dailyLimit 400 (not stuck at 108/108!)
+    const afterPstResetUtc = Date.UTC(2026, 11, 27, 9, 25, 0);
+    const flashLiteSnap = tracker
+      .getSnapshot(afterPstResetUtc)
+      .models.find((m) => m.model === 'gemini-3.5-flash-lite')!;
+    expect(flashLiteSnap.dailyLimit).toBe(400);
+    expect(flashLiteSnap.attempts).toBe(0);
+    expect(flashLiteSnap.pacingMode).toBe('pst_ist_weighted');
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3.5-flash-lite', 'high', afterPstResetUtc, 'failover')).toBe(true);
+
+    // 2. Groq rolling 24h 429 recovers in ~20 minutes without shrinking 80 -> 30 or locking out for 14h
+    for (let i = 0; i < 30; i++) {
+      tracker.recordAttemptStart('groq', 'qwen/qwen3.8-27b', 'commentary', afterPstResetUtc);
+    }
+    router.recordFailure('groq', 'qwen/qwen3.8-27b', new Error('429 RPD_EXHAUSTED'), afterPstResetUtc);
+    const groqPaused = router.getSnapshot(afterPstResetUtc).models.find((m) => m.model === 'qwen/qwen3.8-27b')!;
+    expect(groqPaused.dailyLimit).toBe(80);
+    expect(groqPaused.cooldownRemainingMs).toBeLessThanOrEqual(21 * 60_000);
+    const groqAfter21m = afterPstResetUtc + 21 * 60_000;
+    const groqRecovered = router.getSnapshot(groqAfter21m).models.find((m) => m.model === 'qwen/qwen3.8-27b')!;
+    expect(groqRecovered.dailyExhausted).toBe(false);
+    expect(groqRecovered.state).toBe('half_open');
+
+    // 3. Protect remaining OpenRouter (18 used / 22 left) and Flash Preview (10 used / 6 left) ahead of 20:00 IST & 22:00 IST walkthrough
+    for (let i = 0; i < 18; i++) {
+      tracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', Date.UTC(2026, 11, 27, 7, 0, 0));
+    }
+    for (let i = 0; i < 10; i++) {
+      tracker.recordAttemptStart('gemini-flash', 'gemini-3-flash-preview', 'commentary', afterPstResetUtc);
+    }
+    // Flash Preview stays 100% preserved before 20:00 IST (14:30 UTC), unlocks up to 4 during 20:00-22:00 IST, keeps 2 for 22:00+ IST
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3-flash-preview', 'high', afterPstResetUtc, 'failover')).toBe(false);
+    const at2015Ist = Date.UTC(2026, 11, 27, 14, 45, 0);
+    const at2115Ist = Date.UTC(2026, 11, 27, 15, 45, 0);
+    const at2215Ist = Date.UTC(2026, 11, 27, 16, 45, 0);
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3-flash-preview', 'high', at2015Ist, 'failover')).toBe(true);
+    tracker.recordAttemptStart('gemini-flash', 'gemini-3-flash-preview', 'commentary', at2015Ist);
+    tracker.recordAttemptStart('gemini-flash', 'gemini-3-flash-preview', 'commentary', at2015Ist);
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3-flash-preview', 'high', at2015Ist, 'failover')).toBe(false);
+    tracker.recordAttemptStart('gemini-flash', 'gemini-3-flash-preview', 'commentary', at2115Ist);
+    tracker.recordAttemptStart('gemini-flash', 'gemini-3-flash-preview', 'commentary', at2115Ist);
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3-flash-preview', 'high', at2115Ist, 'failover')).toBe(false);
+    expect(tracker.canAttempt('gemini-flash', 'gemini-3-flash-preview', 'high', at2215Ist, 'failover')).toBe(true);
+
+    // OpenRouter keeps >= 6 walkthrough calls past 22:00 IST even after 20:00-22:00 IST bursts
+    for (let i = 0; i < 16; i++) {
+      tracker.recordAttemptStart('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'commentary', at2015Ist);
+    }
+    expect(tracker.canAttempt('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'high', at2115Ist, 'failover')).toBe(false);
+    expect(tracker.canAttempt('openrouter', 'nvidia/nemotron-3.5-lightning:free', 'high', at2215Ist, 'failover')).toBe(true);
+
+    // 4. Unpaced Gemma uses short <=12s backoff (never 90s blackout) and budgeted queue skips scarce calls whenever Gemma wins
+    for (let f = 0; f < 3; f++) {
+      router.recordFailure('gemini', 'gemma-4-26b-a4b-it', new Error('503 UNAVAILABLE'), afterPstResetUtc);
+    }
+    const gemmaPaused = router.getSnapshot(afterPstResetUtc).models.find((m) => m.model === 'gemma-4-26b-a4b-it')!;
+    expect(gemmaPaused.state).toBe('circuit_open');
+    expect(gemmaPaused.cooldownRemainingMs).toBeLessThanOrEqual(12_000);
+
+    let flashCalls = 0;
+    const gemmaSlowWin = new MockAiProvider(async () => {
+      await new Promise((r) => setTimeout(r, 35));
+      return 'Crushed through cover for a cracking four by Nikhil Sawant!';
+    }, 'gemini');
+    const flashCounter = new MockAiProvider(async () => {
+      flashCalls += 1;
+      return 'Punched past point for four!';
+    }, 'gemini-flash');
+
+    const db = createDbPool({ resolvedDbDriver: 'pglite', DATABASE_URL: undefined, PGLITE_DATA_DIR: 'memory' });
+    await runMigrations(db);
+    const matchRepo = new MatchRepository(db);
+    const ballRepo = new BallRepository(db);
+    await matchRepo.ensureDemoMatchSeeded();
+
+    const seqBudget = new QuotaBudgetTracker([
+      { provider: 'gemini', model: 'gemma-4-26b-a4b-it', dailyLimit: 14_000, pacingMode: 'unpaced', allowedPriorities: 'all' },
+      { provider: 'gemini-flash', model: 'gemini-3.5-flash-lite', dailyLimit: 400, pacingMode: 'pst_ist_weighted', resetWindow: 'pst', allowedPriorities: 'high_only' },
+    ]);
+    const service = new CommentaryService(gemmaSlowWin, ballRepo, null, {
+      providers: [
+        { provider: gemmaSlowWin, models: ['gemma-4-26b-a4b-it'], maxRpm: 600, timeoutMs: 1000 },
+        { provider: flashCounter, models: ['gemini-3.5-flash-lite'], maxRpm: 600, timeoutMs: 1000 },
+      ],
+      budgetTracker: seqBudget,
+      concurrency: 1,
+    });
+    const b1 = await ballRepo.appendBallAtomic({
+      matchId: 'demo',
+      cycle: 1,
+      innings: 1,
+      over: 1,
+      ballInOver: 1,
+      legalBall: true,
+      batter: 'Nikhil Sawant',
+      nonStriker: 'Omkar Phadke',
+      bowler: 'Sujay Shenoy',
+      battingTeam: 'Mumbai Mariners',
+      runsOffBat: 4,
+      extrasType: null,
+      extrasRuns: 0,
+      totalRuns: 4,
+      isWicket: false,
+      wicketType: null,
+      playerOut: null,
+      scoreRuns: 4,
+      scoreWickets: 0,
+      scoreLegalBalls: 1,
+      nextMatchStatus: 'live',
+      nextTarget: null,
+    });
+    service.enqueueForBall(b1);
+    await service.queue.waitForIdle(2_000);
+    await service.stop();
+    expect(flashCalls).toBe(0);
+    expect((await ballRepo.getBallsSince('demo', 0)).balls[0]?.commentaryProvider).toBe('gemini');
+    await db.close();
+  });
 });

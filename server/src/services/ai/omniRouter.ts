@@ -46,6 +46,7 @@ interface InternalModelHealth {
 }
 
 const DEFAULT_CIRCUIT_BACKOFFS_MS = [10_000, 20_000, 40_000, 60_000, 90_000];
+const UNPACED_PRIMARY_BACKOFFS_MS = [6_000, 9_000, 12_000];
 const DEFAULT_TRANSIENT_STEPS_MS = [0, 3_000, 10_000];
 const HEALTH_WINDOW_SIZE = 20;
 
@@ -53,6 +54,7 @@ export class OmniRouter {
   private readonly modelsByKey = new Map<string, InternalModelHealth>();
   private readonly orderedCandidates: OmniRouteModelCandidate[];
   private readonly circuitBackoffsMs: number[];
+  private readonly hasCustomBackoffs: boolean;
   private readonly transientStepsMs: number[];
   private readonly circuitOpenThreshold: number;
   private roundRobinCursor = 0;
@@ -68,6 +70,7 @@ export class OmniRouter {
   ) {
     this.orderedCandidates = [...candidates];
     this.circuitOpenThreshold = opts?.circuitOpenThreshold ?? 3;
+    this.hasCustomBackoffs = Boolean(opts?.circuitBackoffsMs);
     this.circuitBackoffsMs = opts?.circuitBackoffsMs ?? DEFAULT_CIRCUIT_BACKOFFS_MS;
     this.transientStepsMs = opts?.transientStepsMs ?? DEFAULT_TRANSIENT_STEPS_MS;
 
@@ -348,8 +351,13 @@ export class OmniRouter {
 
       if (health) {
         if (isDailyExhausted) {
-          const isGeminiFamily =
-            providerName === 'gemini' || providerName === 'gemini-flash';
+          const resetWindow =
+            this.budgetTracker?.getResetWindow(providerName, model) ??
+            (providerName === 'gemini' || providerName === 'gemini-flash'
+              ? 'pst'
+              : providerName === 'groq'
+                ? 'rolling'
+                : 'utc');
           const utcDate = new Date(now);
           const nextUtcMidnight = Date.UTC(
             utcDate.getUTCFullYear(),
@@ -369,13 +377,24 @@ export class OmniRouter {
           );
           const nextPstReset =
             now < todayPstReset ? todayPstReset : todayPstReset + 24 * 3_600_000;
-          const retryTarget =
-            retryMatch && retryAfterMs > 60_000
-              ? now + retryAfterMs + 30_000
-              : isGeminiFamily
-                ? nextPstReset
-                : nextUtcMidnight;
-          const resetAt = Math.min(retryTarget, now + 14 * 3_600_000);
+
+          let resetAt: number;
+          if (resetWindow === 'rolling') {
+            // Groq 100 RPD refills continuously (~1 req every 14m24s); cooldown briefly rather than 14h lockout
+            const rollingWaitMs =
+              retryMatch && retryAfterMs >= 60_000 && retryAfterMs <= 2_400_000
+                ? retryAfterMs + 15_000
+                : 20 * 60_000;
+            resetAt = now + rollingWaitMs;
+          } else {
+            const retryTarget =
+              retryMatch && retryAfterMs > 60_000
+                ? now + retryAfterMs + 30_000
+                : resetWindow === 'pst'
+                  ? nextPstReset
+                  : nextUtcMidnight;
+            resetAt = Math.min(retryTarget, now + 14 * 3_600_000);
+          }
           this.budgetTracker?.tightenDailyLimitOnExhaustion(providerName, model, now, resetAt);
           health.cooldownUntil = resetAt;
           health.consecutiveFailures = this.circuitOpenThreshold;
@@ -402,9 +421,13 @@ export class OmniRouter {
       if (health) {
         health.consecutiveFailures += 1;
         if (health.consecutiveFailures >= this.circuitOpenThreshold) {
-          const backoffIdx = Math.min(this.circuitBackoffsMs.length - 1, health.backoffLevel);
-          const backoffMs = this.circuitBackoffsMs[backoffIdx] ?? 120_000;
-          health.backoffLevel = Math.min(this.circuitBackoffsMs.length - 1, health.backoffLevel + 1);
+          const isUnpaced =
+            !this.hasCustomBackoffs &&
+            Boolean(this.budgetTracker?.isUnpacedModel(providerName, model));
+          const backoffTable = isUnpaced ? UNPACED_PRIMARY_BACKOFFS_MS : this.circuitBackoffsMs;
+          const backoffIdx = Math.min(backoffTable.length - 1, health.backoffLevel);
+          const backoffMs = backoffTable[backoffIdx] ?? (isUnpaced ? 12_000 : 90_000);
+          health.backoffLevel = Math.min(backoffTable.length - 1, health.backoffLevel + 1);
           health.cooldownUntil = now + backoffMs;
           log.warn('OmniRoute tripped circuit breaker for failing model', {
             provider: providerName,

@@ -163,6 +163,7 @@ export async function startServer(
       providers: commentaryProviders,
       budgetTracker: quotaBudget,
       concurrency: env.AI_COMMENTARY_CONCURRENCY,
+      circuitOpenThreshold: env.NODE_ENV === 'test' ? 3 : 5,
       getLatestSeq: () => simulatorRef?.getLatestSeq() ?? 0,
     }
   );
